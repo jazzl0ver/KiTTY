@@ -1,0 +1,12 @@
+--- putty/be_nos_s.c	2025-11-06 21:33:10.000000000 +0300
++++ putty.cyd/be_nos_s.c	2025-11-09 00:36:27.000000000 +0300
+@@ -16,6 +16,9 @@
+     &rlogin_backend,
+     &supdup_backend,
+     &raw_backend,
++#ifdef MOD_ADB
++    &adb_backend,
++#endif
+     NULL
+ };
+ 

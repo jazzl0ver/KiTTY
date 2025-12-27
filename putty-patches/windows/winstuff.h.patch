@@ -1,0 +1,64 @@
+--- putty.orig/windows/winstuff.h	2025-11-06 21:33:10.000000000 +0300
++++ putty/windows/winstuff.h	2025-11-12 00:47:59.000000000 +0300
+@@ -8,6 +8,9 @@
+ #ifndef AUTO_WINSOCK
+ #include <winsock2.h>
+ #endif
++
++#include <winerror.h>
++
+ #include <windows.h>
+ #include <stdio.h>                     /* for FILENAME_MAX */
+ 
+@@ -157,11 +160,29 @@
+     (p_##name = module ?                                \
+      (t_##name) GetProcAddress(module, #name) : NULL)
+ 
++#ifdef MOD_PERSO
++#ifdef FLJ
++#define PUTTY_REG_POS_SAVE "Software\\9bis.com\\PuTTY_save"
++#define PUTTY_REG_POS "Software\\SimonTatham\\PuTTY"
++#define PUTTY_REG_PARENT "Software\\SimonTatham"
++#define PUTTY_REG_PARENT_CHILD "PuTTY"
++#define PUTTY_REG_GPARENT "Software"
++#define PUTTY_REG_GPARENT_CHILD "SimonTatham"
++#else
++#define PUTTY_REG_POS "Software\\9bis.com\\KiTTY"
++#define PUTTY_REG_POS_SAVE "Software\\9bis.com\\KiTTY_save"
++#define PUTTY_REG_PARENT "Software\\9bis.com"
++#define PUTTY_REG_PARENT_CHILD "KiTTY"
++#define PUTTY_REG_GPARENT "Software"
++#define PUTTY_REG_GPARENT_CHILD "9bis.com"
++#endif
++#else
+ #define PUTTY_REG_POS "Software\\SimonTatham\\PuTTY"
+ #define PUTTY_REG_PARENT "Software\\SimonTatham"
+ #define PUTTY_REG_PARENT_CHILD "PuTTY"
+ #define PUTTY_REG_GPARENT "Software"
+ #define PUTTY_REG_GPARENT_CHILD "SimonTatham"
++#endif
+ 
+ /* Result values for the jumplist registry functions. */
+ #define JUMPLISTREG_OK 0
+@@ -274,6 +295,21 @@
+ #define FILTER_DYNLIB_FILES ("Dynamic Library Files (*.dll)\0*.dll\0" \
+                                  "All Files (*.*)\0*\0\0\0")
+ 
++#if (defined MOD_BACKGROUNDIMAGE) && (!defined FLJ)
++#define FILTER_IMAGE_FILES ("Image Files\0*.BMP;*.JPG;*.JPEG\0" \
++			"BMP Files (*.bmp)\0*.BMP\0" \
++			"JPEG Files (*.jpg)\0*.JPG;*.JPEG\0" \
++			"All Files (*.*)\0*\0\0\0")
++#endif
++#ifdef MOD_PERSO
++#define FILTER_ICON_FILES ("Icon Files (*.ico)\0*.ICO\0" \
++			"All Files (*.*)\0*\0\0\0")
++#endif
++#ifdef MOD_ZMODEM
++#define FILTER_EXE_FILES ("Executable Files (*.exe)\0*.EXE\0" \
++			       "All Files (*.*)\0*\0\0\0")
++#endif
++
+ /*
+  * Exports from winnet.c.
+  */

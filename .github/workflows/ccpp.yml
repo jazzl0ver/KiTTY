@@ -9,37 +9,38 @@ on:
 #      - fix-*
 #      - bugfix*
     # Sequence of patterns matched against refs/tags
-    tags:        
+    tags:
       - v*
 
 env:
-  VERSION: 0.76b
+  VERSION: ${{ github.ref_name }}
 
 jobs:
   # Build for Win 32bits
-  build32:
-    name: Windows 32bits
-    runs-on: ubuntu-latest
-    
-    steps:
-    
-    # Checkout
-    - uses: actions/checkout@v4
-    
-    # Build
-    - name: build
-      run: |
-        mkdir ../builds
-        docker run --rm -i -v $(pwd)/../builds:/builds -v $(pwd):/sources cyd01/cross-gcc "cd putty/windows ; make -f MAKEFILE.MINGW cross ; cd /builds ; ls -l"
-        mv -f $(pwd)/../builds ./
-
-    # Upload runner package tar.gz/zip as artifact
-    - name: Publish Artifact
-      if: github.event_name != 'pull_request'
-      uses: actions/upload-artifact@v4
-      with:
-        name: kitty
-        path: builds/
+#  build32:
+#    name: Windows 32bits
+#    runs-on: ubuntu-latest
+#    
+#    steps:
+#    
+#    # Checkout
+#    - uses: actions/checkout@v4
+#    
+#    # Build
+#    - name: build
+#      run: |
+#        mkdir ../builds
+#        ./build.sh
+#        docker run --rm -i -v $(pwd)/../builds:/builds -v $(pwd):/sources jazzl0ver/cross-gcc "cd putty/windows ; make -f MAKEFILE.MINGW cross ; cd /builds ; ls -l"
+#        mv -f $(pwd)/../builds ./
+#
+#    # Upload runner package tar.gz/zip as artifact
+#    - name: Publish Artifact
+#      if: github.event_name != 'pull_request'
+#      uses: actions/upload-artifact@v4
+#      with:
+#        name: kitty
+#        path: builds/
 
   # Build for Win 64bits
   build64:
@@ -54,7 +55,7 @@ jobs:
     - name: build
       run: |
         mkdir ../builds
-        docker run --rm -i -v $(pwd)/../builds:/builds -v $(pwd):/sources cyd01/cross-gcc "cd putty/windows ; make -f MAKEFILE.MINGW cross64 ; cd /builds ; ls -l"
+        ./build.sh
         mv -f $(pwd)/../builds ./
 
     # Upload runner package tar.gz/zip as artifact
@@ -64,3 +65,12 @@ jobs:
       with:
         name: kitty64
         path: builds/
+
+    - name: Create GitHub Release (draft)
+      uses: softprops/action-gh-release@v2
+      with:
+        draft: true
+        files: |
+          builds/*
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

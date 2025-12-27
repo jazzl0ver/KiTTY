@@ -1,0 +1,790 @@
+--- putty.orig/windows/winstore.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/windows/winstore.c	2025-11-13 14:02:30.000000000 +0300
+@@ -22,6 +22,10 @@
+ static const char *const reg_jumplist_value = "Recent sessions";
+ static const char *const puttystr = PUTTY_REG_POS "\\Sessions";
+ 
++#ifdef MOD_PERSO
++#include "kitty_store.h"
++#endif
++
+ static bool tried_shgetfolderpath = false;
+ static HMODULE shell32_module = NULL;
+ DECL_WINDOWS_FUNCTION(static, HRESULT, SHGetFolderPathA,
+@@ -29,6 +33,10 @@
+ 
+ struct settings_w {
+     HKEY sesskey;
++#ifdef MOD_PERSO
++	HSettingsList list ;
++	char *filename ;
++#endif
+ };
+ 
+ settings_w *open_settings_w(const char *sessionname, char **errmsg)
+@@ -42,6 +50,28 @@
+     if (!sessionname || !*sessionname)
+         sessionname = "Default Settings";
+ 
++#ifdef MOD_PERSO
++	//MessageBox(NULL,sessionname,sesspath,MB_OK);
++	if( sessionname==NULL ) return NULL ;
++	if( get_param("INIFILE")==SAVEMODE_DIR ) {
++		char *p;
++		if ( *(sessionname+strlen(sessionname)-1) == ']') {
++			if( ( p = strrchr(sessionname, '[') ) != NULL )	*(p-1) = '\0';
++		}
++		
++		if( (strlen(sessionname)==0)||((strstr( sessionname, " [" )==sessionname)&&(sessionname[strlen(sessionname)-1]==']')) ) 
++			{ return NULL ; }
++		sb = strbuf_new();
++		escape_registry_key(sessionname, sb);
++		settings_w *toret = snew(settings_w);
++		toret->filename = (char*)malloc(strlen(sb->s)+1);
++		strcpy(toret->filename,sb->s);
++		toret->list = SettingsInit() ;
++    		strbuf_free(sb);
++		return toret ;
++	}
++#endif
++
+     sb = strbuf_new();
+     escape_registry_key(sessionname, sb);
+ 
+@@ -69,6 +99,13 @@
+ 
+ void write_setting_s(settings_w *handle, const char *key, const char *value)
+ {
++#ifdef MOD_PERSO
++	if (handle)
++	if( get_param("INIFILE")==SAVEMODE_DIR ) {
++		SettingsAddItem( handle->list, key, value ) ;
++		return ;
++	}
++#endif
+     if (handle)
+         RegSetValueEx(handle->sesskey, key, 0, REG_SZ, (CONST BYTE *)value,
+                       1 + strlen(value));
+@@ -76,6 +113,15 @@
+ 
+ void write_setting_i(settings_w *handle, const char *key, int value)
+ {
++#ifdef MOD_PERSO
++	if (handle)
++	if( get_param("INIFILE")==SAVEMODE_DIR ) {
++		char b[16] ;
++		itoa( value, b, 10 ) ;
++		SettingsAddItem( handle->list, key, b ) ;
++		return ;
++	}
++#endif
+     if (handle)
+         RegSetValueEx(handle->sesskey, key, 0, REG_DWORD,
+                       (CONST BYTE *) &value, sizeof(value));
+@@ -83,12 +129,41 @@
+ 
+ void close_settings_w(settings_w *handle)
+ {
++#ifdef MOD_PERSO
++	if (!handle) return ;
++	if( GetReadOnlyFlag() ) return ;
++	if( get_param("INIFILE")==SAVEMODE_DIR ) {
++		HANDLE hFile;
++		WIN32_FIND_DATA FindFile;
++		if ((hFile = FindFirstFile(sesspath, &FindFile)) == INVALID_HANDLE_VALUE) {
++			if (!createPath(sesspath)) {
++				errorShow("Unable to create directory for storing sessions", sesspath);
++				return;
++			}
++		}
++		FindClose(hFile);
++		GetCurrentDirectory( (MAX_PATH*2), oldpath);
++		SetCurrentDirectory(sesspath);
++		SettingsSave( handle->list, handle->filename ) ;
++		CloseHandle( (HANDLE)hFile );
++		SetCurrentDirectory(oldpath);
++		free( handle->filename ) ;
++		handle->filename = NULL ;
++		SettingsFree( handle->list ) ;
++		handle->list = NULL ;
++		sfree( handle ) ;
++	return ;
++	}
++#endif
+     RegCloseKey(handle->sesskey);
+     sfree(handle);
+ }
+ 
+ struct settings_r {
+     HKEY sesskey;
++#ifdef MOD_PERSO
++	HSettingsList list ;
++#endif
+ };
+ 
+ settings_r *open_settings_r(const char *sessionname)
+@@ -99,6 +174,53 @@
+     if (!sessionname || !*sessionname)
+         sessionname = "Default Settings";
+ 
++#ifdef MOD_PERSO
++	//MessageBox(NULL,sessionname,sesspath,MB_OK);
++	loadPath() ;
++	if( get_param("INIFILE")==SAVEMODE_DIR ) {
++
++		HANDLE hFile;
++		char *p;
++		p = snewn(3 * strlen(sessionname) + 1 + 16, char);
++		mungestr(sessionname, p);
++		strcat(p, sessionsuffix);
++    		settings_r *toret = snew(settings_r) ;
++		toret->list = SettingsInit() ;
++		GetCurrentDirectory( (MAX_PATH*2), oldpath);
++    
++		if (SetCurrentDirectory(sesspath)) {
++			hFile = CreateFile(p, GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
++		} else {
++			hFile = INVALID_HANDLE_VALUE;
++		}
++
++		if( strcmp(sessionname,"Default Settings") && (hFile == INVALID_HANDLE_VALUE) ) {
++			//errorShow("Unable to load file for reading", p);
++			SetCurrentDirectory(oldpath);
++			SettingsFree(toret->list);
++			sfree(toret);
++			sfree(p);
++			return NULL;
++		}
++
++		if( hFile != INVALID_HANDLE_VALUE ) {
++			CloseHandle(hFile);
++			SettingsLoad( toret->list, p ) ;
++		} else { 
++			CloseHandle(hFile) ;
++			SetCurrentDirectory(oldpath);
++			SettingsFree(toret->list);
++			sfree(toret);
++			sfree(p);
++			return NULL ;
++		}
++
++		sfree(p) ;
++		SetCurrentDirectory(oldpath) ;
++		return toret ;
++	}
++
++#endif
+     sb = strbuf_new();
+     escape_registry_key(sessionname, sb);
+ 
+@@ -129,6 +251,12 @@
+     if (!handle)
+         return NULL;
+ 
++#ifdef MOD_PERSO
++	if( get_param("INIFILE")==SAVEMODE_DIR ) {    
++		return SettingsKey_str( handle->list, key ) ;
++	}
++#endif
++    
+     /* Find out the type and size of the data. */
+     if (RegQueryValueEx(handle->sesskey, key, 0,
+                         &type, NULL, &size) != ERROR_SUCCESS ||
+@@ -154,6 +282,12 @@
+ {
+     DWORD type, val, size;
+     size = sizeof(val);
++#ifdef MOD_PERSO
++	if( get_param("INIFILE")==SAVEMODE_DIR ) {
++		if( handle==NULL ) return defvalue ;
++		return SettingsKey_int( handle->list, key, defvalue ) ;
++	}
++#endif
+ 
+     if (!handle ||
+         RegQueryValueEx(handle->sesskey, key, 0, &type,
+@@ -240,6 +374,15 @@
+ 
+ void close_settings_r(settings_r *handle)
+ {
++#ifdef MOD_PERSO
++	if (!handle) return;
++	if( get_param("INIFILE")==SAVEMODE_DIR ) {
++		SettingsFree(handle->list);
++		handle->list = NULL ;
++		sfree( handle );
++		return ;
++	}
++#endif
+     if (handle) {
+         RegCloseKey(handle->sesskey);
+         sfree(handle);
+@@ -250,6 +393,56 @@
+ {
+     HKEY subkey1;
+     strbuf *sb;
++#ifdef MOD_PERSO
++	if (!sessionname) return;
++	if( get_param("INIFILE")==SAVEMODE_DIR ) {
++		char *p, *p2;
++		if( GetReadOnlyFlag() ) return ;
++		if( (strstr( sessionname, " [" )==sessionname)&&(sessionname[strlen(sessionname)-1]==']') ) {
++			if( !strcmp(sessionname," [..]") ) {
++				MessageBox(NULL,"It is not allowed to delete .. directory","Error",MB_OK|MB_ICONERROR) ;
++				return ; 
++			}
++			// La session a purger est un folder
++			p = snewn(3 * strlen(sessionname) + 1, char);
++			strcpy( p, sessionname+2 ) ;
++			p[strlen(p)-1] = '\0' ;
++			GetCurrentDirectory( (MAX_PATH*2), oldpath);
++			char buffer[1024]; 
++			sprintf( buffer, "Are your sure you want to delete %s directory ?", p );
++			if( MessageBox( NULL, buffer, "Confirmation", MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2|MB_APPLMODAL ) == IDYES )
++				if (SetCurrentDirectory(sesspath)) {
++					DelDir( p ) ;
++					SetCurrentDirectory(oldpath);
++					}
++			sfree(p);
++		} else {
++			/* JK: if sessionname contains [registry] -> cut it off */
++			if( get_param("INIFILE")==SAVEMODE_DIR ) {
++				if ( *(sessionname+strlen(sessionname)-1) == ']') {
++					if( ( p = strrchr(sessionname, '[') ) != NULL )	*(p-1) = '\0';
++				}
++			}
++			p = snewn(3 * strlen(sessionname) + 1, char);
++			mungestr(sessionname, p);
++			p2 = snewn(3 * strlen(p) + 1, char);
++			packstr(p, p2);
++			char buffer[1024] ;
++			sprintf( buffer, "Sessions_Commands\\%s", p ) ;
++			DelDir( buffer ) ;
++			GetCurrentDirectory( (MAX_PATH*2), oldpath);
++			if (SetCurrentDirectory(sesspath)) {
++				if (!DeleteFile(p2)) { 
++					errorShow("Unable to delete settings.", NULL) ; 
++				}
++				SetCurrentDirectory(oldpath);
++				}
++			sfree(p);
++			sfree(p2);
++		}
++		return ;
++	}
++#endif
+ 
+     if (RegOpenKey(HKEY_CURRENT_USER, puttystr, &subkey1) != ERROR_SUCCESS)
+         return;
+@@ -267,6 +460,10 @@
+ struct settings_e {
+     HKEY key;
+     int i;
++#ifdef MOD_PERSO
++	int fromFile;
++	HANDLE hFile;
++#endif
+ };
+ 
+ settings_e *enum_settings_start(void)
+@@ -274,6 +471,20 @@
+     settings_e *ret;
+     HKEY key;
+ 
++#ifdef MOD_PERSO
++	if (*sesspath == '\0') { loadPath() ; }
++	ret = snew(settings_e);
++	
++	if( get_param("INIFILE")!=SAVEMODE_DIR ) {
++		if (RegOpenKey(HKEY_CURRENT_USER, puttystr, &key) != ERROR_SUCCESS) return NULL;
++	}
++    if (ret) {
++	ret->key = key;
++	ret->i = 0;
++	ret->fromFile = 0;
++	ret->hFile = NULL;
++    }
++#else
+     if (RegOpenKey(HKEY_CURRENT_USER, puttystr, &key) != ERROR_SUCCESS)
+         return NULL;
+ 
+@@ -282,12 +493,85 @@
+         ret->key = key;
+         ret->i = 0;
+     }
+-
++#endif
+     return ret;
+ }
+ 
+ bool enum_settings_next(settings_e *e, strbuf *sb)
+ {
++#ifdef MOD_PERSO
++        WIN32_FIND_DATA FindFileData;
++	HANDLE hFile;
++	char buffer[MAX_PATH] ;
++
++	if( e==NULL ) return false ;
++
++if( (get_param("INIFILE")==SAVEMODE_DIR) && (!e->fromFile) ) { // On cherche le premier fichier
++	e->fromFile = 1;
++	GetCurrentDirectory( (MAX_PATH*2), oldpath);
++
++	if (!SetCurrentDirectory(sesspath)) { return false ; }
++	hFile = FindFirstFile("*", &FindFileData) ;
++	
++	if( !get_param("DIRECTORYBROWSE") ) {
++		while ( (FindFileData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == FILE_ATTRIBUTE_DIRECTORY) {
++			if (!FindNextFile(hFile,&FindFileData)) { return false ; }
++		}
++	} else {
++		while( (!strcmp(FindFileData.cFileName,"."))
++			||( (!strcmp(sesspath,initialsesspath)) && (!strcmp(FindFileData.cFileName,".."))) )
++			if( !FindNextFile(hFile,&FindFileData) ) { return false ; }
++	}
++	if (hFile != INVALID_HANDLE_VALUE) {
++		if( get_param("DIRECTORYBROWSE") 
++			&&(FindFileData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == FILE_ATTRIBUTE_DIRECTORY) {
++			e->hFile = hFile;
++			sprintf( buffer, " [%s]",FindFileData.cFileName ) ;
++		} else {
++			e->hFile = hFile;
++			unmungestr( FindFileData.cFileName, buffer, strlen(FindFileData.cFileName)+1 ) ;
++			/* JK: cut off sessionsuffix */
++			char * otherbuf = buffer + strlen(buffer) - strlen(sessionsuffix);
++			if (strncmp(otherbuf, sessionsuffix, strlen(sessionsuffix)) == 0) { *otherbuf = '\0'; }
++		}
++		unescape_registry_key(buffer, sb);
++		return true ;
++	} else {
++		return false ;
++	}
++	return false ;
++} else if ( (get_param("INIFILE")==SAVEMODE_DIR) && (e->fromFile) ) { // On cherche les suivants
++	if (FindNextFile(e->hFile,&FindFileData)) {
++		if( !get_param("DIRECTORYBROWSE") ) {
++			while ( (FindFileData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == FILE_ATTRIBUTE_DIRECTORY) {
++				if( !FindNextFile(e->hFile,&FindFileData) ) { return false ; }
++			}
++			unmungestr(FindFileData.cFileName, buffer, strlen(FindFileData.cFileName)+1 );
++			/* JK: cut off sessionsuffix */
++			char * otherbuf = buffer + strlen(buffer) - strlen(sessionsuffix);
++			if (strncmp(otherbuf, sessionsuffix, strlen(sessionsuffix)) == 0) { *otherbuf = '\0'; }
++		} else {
++			while( (!strcmp(FindFileData.cFileName,"."))
++				||( (!strcmp(sesspath,"\\Sessions"))&&(!strcmp(FindFileData.cFileName,".."))) )
++				//while( (!strcmp(FindFileData.cFileName,"."))
++				//	|| (!strcmp(FindFileData.cFileName,"..")) ) 
++				if (!FindNextFile(e->hFile,&FindFileData)) { return false ; }
++			if( (FindFileData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == FILE_ATTRIBUTE_DIRECTORY) { 
++				sprintf(buffer, " [%s]", FindFileData.cFileName ) ; 
++			} else {
++				unmungestr(FindFileData.cFileName, buffer, strlen(FindFileData.cFileName)+1 ) ;
++				/* JK: cut off sessionsuffix */
++				char * otherbuf = buffer + strlen(buffer) - strlen(sessionsuffix) ; 
++				if (strncmp(otherbuf, sessionsuffix, strlen(sessionsuffix)) == 0) { *otherbuf = '\0' ; }
++			}
++		}
++		unescape_registry_key(buffer, sb) ;
++		return true ;
++	} else {
++		return false ;
++	}
++}
++#endif
+     size_t regbuf_size = MAX_PATH + 1;
+     char *regbuf = snewn(regbuf_size, char);
+     bool success;
+@@ -311,7 +595,18 @@
+ 
+ void enum_settings_finish(settings_e *e)
+ {
++#ifdef MOD_PERSO
++	if( e==NULL ) return ;
++	if(get_param("INIFILE")==SAVEMODE_DIR) {
++		
++    RegCloseKey(e->key);
++	FindClose(e->hFile);
++	SetCurrentDirectory(oldpath);
++	}
++#else
+     RegCloseKey(e->key);
++#endif
++
+     sfree(e);
+ }
+ 
+@@ -342,6 +637,196 @@
+     regname = strbuf_new();
+     hostkey_regname(regname, hostname, port, keytype);
+ 
++#ifdef MOD_PERSO
++	int userMB;
++	WIN32_FIND_DATA FindFile;
++    if(*sshkpath == '\0') { loadPath() ; }
++	char * p ;
++    if( get_param("INIFILE") == SAVEMODE_DIR ) {
++	DWORD fileSize;
++	DWORD bytesRW;
++        HANDLE hFile;
++        GetCurrentDirectory( (MAX_PATH*2), oldpath);
++	/* Now read a saved key in from the registry and see what it says. */
++	otherstr = snewn(len, char);
++
++	if (SetCurrentDirectory(sshkpath)) {
++		p = snewn(3 * strlen(regname->s) + 1 + 16, char);
++		packstr(regname->s, p);
++		strcat(p, keysuffix);
++
++		hFile = CreateFile(p, GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
++		SetCurrentDirectory(oldpath);
++		if (hFile != INVALID_HANDLE_VALUE) { /* JK: ok we got it -> read it to otherstr */
++			fileSize = GetFileSize(hFile, NULL);
++			sfree(otherstr);
++			otherstr = snewn(fileSize+1, char);
++			ReadFile(hFile, otherstr, fileSize, &bytesRW, NULL);
++			*(otherstr+fileSize) = '\0';
++			compare = strcmp(otherstr, key);
++
++			CloseHandle(hFile);
++			sfree(otherstr);
++			strbuf_free(regname);
++			sfree(p);
++
++			if (compare) { /* key is here, but different */
++				return 2;
++			}
++			else { /* key is here and match */
++				return 0;
++			}
++		} else { /* not found as file -> try registry */
++			sfree(p);
++		}
++	} else { /* JK: there are no hostkeys as files -> try registry -> nothing to do here now */
++		if (!createPath(sshkpath)) { errorShow("Unable to verify key and jump into ssh host keys directory ", sshkpath ); }
++	}
++
++	/* JK: directory/file not found -> try registry */
++	if (RegOpenKey(HKEY_CURRENT_USER, PUTTY_REG_POS "\\SshHostKeys", &rkey) != ERROR_SUCCESS) {
++		return 1; /* key does not exist in registry */
++	}
++	
++	readlen = len;
++	ret = RegQueryValueEx(rkey, regname->s, NULL, &type, (BYTE*)otherstr, &readlen);
++
++    if (ret != ERROR_SUCCESS && ret != ERROR_MORE_DATA &&
++	!strcmp(keytype, "rsa")) {
++	/*
++	 * Key didn't exist. If the key type is RSA, we'll try
++	 * another trick, which is to look up the _old_ key format
++	 * under just the hostname and translate that.
++	 */
++	char *justhost = regname->s + 1 + strcspn(regname->s, ":");
++	char *oldstyle = snewn(len + 10, char);	/* safety margin */
++	readlen = len;
++	ret = RegQueryValueEx(rkey, justhost, NULL, &type, (BYTE*)oldstyle, &readlen);
++
++	if (ret == ERROR_SUCCESS && type == REG_SZ) {
++	    /*
++	     * The old format is two old-style bignums separated by
++	     * a slash. An old-style bignum is made of groups of
++	     * four hex digits: digits are ordered in sensible
++	     * (most to least significant) order within each group,
++	     * but groups are ordered in silly (least to most)
++	     * order within the bignum. The new format is two
++	     * ordinary C-format hex numbers (0xABCDEFG...XYZ, with
++	     * A nonzero except in the special case 0x0, which
++	     * doesn't appear anyway in RSA keys) separated by a
++	     * comma. All hex digits are lowercase in both formats.
++	     */
++	    char *p = otherstr;
++	    char *q = oldstyle;
++	    int i, j;
++
++	    for (i = 0; i < 2; i++) {
++		int ndigits, nwords;
++		*p++ = '0';
++		*p++ = 'x';
++		ndigits = strcspn(q, "/");	/* find / or end of string */
++		nwords = ndigits / 4;
++		/* now trim ndigits to remove leading zeros */
++		while (q[(ndigits - 1) ^ 3] == '0' && ndigits > 1) {
++		    ndigits--;
++		}
++		/* now move digits over to new string */
++		for (j = 0; j < ndigits; j++)
++		    p[ndigits - 1 - j] = q[j ^ 3];
++		p += ndigits;
++		q += nwords * 4;
++		if (*q) {
++		    q++;	       /* eat the slash */
++		    *p++ = ',';	       /* add a comma */
++		}
++		*p = '\0';	       /* terminate the string */
++	    }
++
++	    /*
++	     * Now _if_ this key matches, we'll enter it in the new
++	     * format. If not, we'll assume something odd went
++	     * wrong, and hyper-cautiously do nothing.
++	     */
++	    if (!strcmp(otherstr, key))
++		RegSetValueEx(rkey, regname->s, 0, REG_SZ, (const BYTE*)otherstr, strlen(otherstr) + 1);
++		/* JK: session is not saved to file - fixme */
++	}
++    }
++
++    compare = strcmp(otherstr, key);
++
++	if (ret == ERROR_MORE_DATA || (ret == ERROR_SUCCESS && type == REG_SZ && compare)) {
++		RegCloseKey(rkey);
++		return 2;		       /* key is different in registry */
++	}
++	else if (ret != ERROR_SUCCESS || type != REG_SZ) {
++		RegCloseKey(rkey);
++		return 1;		       /* key does not exist in registry */
++	}
++	else if( get_param("INIFILE")==SAVEMODE_DIR ) { /* key matched OK in registry */
++		/* JK: matching key found in registry -> warn user, ask what to do */
++		p = snewn(256, char);
++		if( GetAutoStoreSSHKeyFlag() ) { userMB=IDYES ; }
++		else if( GetReadOnlyFlag() ) { userMB=IDCANCEL ; }
++		else
++		userMB = MessageBox(NULL, "Host key is cached but in registry. "
++			"Do you want to move it to file? \n\n"
++			"Yes \t-> Move (delete key in registry)\n"
++			"No \t-> Copy (keep key in registry)\n"
++			"Cancel \t-> nothing will be done\n", "Security risk", MB_YESNOCANCEL|MB_ICONWARNING);
++
++		if ((userMB == IDYES) || (userMB == IDNO)) {
++			/* JK: save key to file */
++			if ((hFile = FindFirstFile(sshkpath, &FindFile)) == INVALID_HANDLE_VALUE) {
++				if( !createPath(sshkpath) ){
++					errorShow("Unable to create directory for storing ssh server keys", sshkpath);
++				}
++			}
++			FindClose(hFile);
++			if( !SetCurrentDirectory(sshkpath) ) { 
++				if (!createPath(sshkpath)) {
++					errorShow("Unable to save key to file and jump into ssh host keys directory ", sshkpath); 
++				}
++			}
++
++			p = snewn(3*strlen(regname->s) + 1 + 16, char);
++			packstr(regname->s, p);
++			strcat(p, keysuffix);
++			
++			hFile = CreateFile(p, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
++			
++			SetCurrentDirectory(oldpath);
++			
++			if (hFile == INVALID_HANDLE_VALUE) {
++				errorShow("Unable to create file (key won't be deleted from registry)", p);
++				userMB = IDNO;
++			}
++			else {
++				if (!WriteFile(hFile, key, strlen(key), &bytesRW, NULL)) {
++					errorShow("Unable to save key to file (key won't be deleted from registry)", NULL);
++					userMB = IDNO;
++				}
++				CloseHandle(hFile);
++			}
++		}
++		if (userMB == IDYES) {
++			/* delete from registry */
++			if (RegDeleteValue(rkey, regname->s) != ERROR_SUCCESS) {
++				errorShow("Unable to delete registry value", regname->s);
++			}
++		}
++		/* JK: else (Cancel) -> nothing to be done right now */
++		
++		RegCloseKey(rkey);
++
++		sfree(otherstr);
++		strbuf_free(regname);
++		return 0;		       
++	}
++    }
++//return 0;
++#endif
++
+     if (RegOpenKey(HKEY_CURRENT_USER, PUTTY_REG_POS "\\SshHostKeys",
+                    &rkey) != ERROR_SUCCESS) {
+         strbuf_free(regname);
+@@ -451,7 +936,46 @@
+ 
+     regname = strbuf_new();
+     hostkey_regname(regname, hostname, port, keytype);
+-
++#ifdef MOD_PERSO
++    if( get_param("INIFILE")==SAVEMODE_DIR ) {
++	if(*sshkpath == '\0') { loadPath() ; }
++	GetCurrentDirectory( (MAX_PATH*2), oldpath);
++
++	WIN32_FIND_DATA FindFile;
++	HANDLE hFile = NULL;
++	char* p = NULL;
++	DWORD bytesWritten;
++
++	if( GetReadOnlyFlag() ) return ;
++	/* JK: save hostkey to file in dir */
++	if ((hFile = FindFirstFile(sshkpath, &FindFile)) == INVALID_HANDLE_VALUE) {
++		if( !createPath(sshkpath) ) { errorShow("Unable to create directory for storing ssh host keys", sshkpath); }
++	}
++	FindClose(hFile);
++	if( !SetCurrentDirectory(sshkpath) ) { errorShow("Unable to jump into ssh host keys directory", sshkpath); }
++
++	p = snewn(3*strlen(regname->s) + 1, char);
++	packstr(regname->s, p);
++	strcat(p, keysuffix);
++	
++	hFile = CreateFile(p, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
++
++	if (hFile == INVALID_HANDLE_VALUE) {
++		errorShow("Unable to create file", p);
++	}
++	else {
++		if (!WriteFile(hFile, key, strlen(key), &bytesWritten, NULL)) {
++			errorShow("Unable to save key to file", NULL);
++		}
++		CloseHandle(hFile);
++	}
++	SetCurrentDirectory(oldpath);
++
++	sfree(p);
++	strbuf_free(regname);
++	return ;
++    }
++#endif
+     if (RegCreateKey(HKEY_CURRENT_USER, PUTTY_REG_POS "\\SshHostKeys",
+                      &rkey) == ERROR_SUCCESS) {
+         RegSetValueEx(rkey, regname->s, 0, REG_SZ,
+@@ -530,6 +1054,31 @@
+         }
+     }
+ 
++if( get_param("INIFILE")==SAVEMODE_DIR ) {
++	char InitDir[4096] ;
++	int i ;
++	if( GetModuleFileName( NULL, (LPTSTR)InitDir, 4096 ) ) {
++		if( strlen( InitDir ) > 0 ) {
++			i = strlen( InitDir ) -1 ;
++			do {
++				if( InitDir[i] == '\\' ) { InitDir[i]='\0' ; i = 0 ; }
++				i-- ;
++			} while( i >= 0 ) ;
++		}
++	} else { 
++		strcpy( InitDir, "" ) ; 
++	}
++	
++    /*
++     * Test start directory
++     */
++    {
++	//DWORD len = strlen(InitialDirectory) ;
++        if( try_random_seed_and_free(
++                dupcat(InitDir, "\\PUTTY.RND"), action, &rethandle) )
++	return rethandle;
++    }
++} else {
+     /*
+      * Next, try the user's local Application Data directory,
+      * followed by their non-local one. This is found using the
+@@ -595,6 +1144,7 @@
+                 dupcat(windir, "\\PUTTY.RND"), action, &rethandle))
+             return rethandle;
+     }
++}
+ 
+     /*
+      * If even that failed, give up.
+@@ -622,6 +1172,9 @@
+ 
+ void write_random_seed(void *data, int len)
+ {
++#ifdef MOD_PERSO
++	if( GetReadOnlyFlag() ) return ;
++#endif
+     HANDLE seedf = access_random_seed(OPEN_W);
+ 
+     if (seedf != INVALID_HANDLE_VALUE) {
+@@ -651,6 +1204,37 @@
+     char *old_value, *new_value;
+     char *piterator_old, *piterator_new, *piterator_tmp;
+ 
++#ifdef MOD_PERSO
++	old_value = NULL ;
++	char RecentSessionsFile[2*MAX_PATH] ;
++	if(*jumplistpath == '\0') { loadPath() ; }
++if( get_param("INIFILE")==SAVEMODE_DIR ) {
++	ret = ERROR_SUCCESS ;
++	if( !existdirectory(jumplistpath) ) { 
++		if( !createPath(jumplistpath) ) { errorShow("Unable to create directory for storing jump list", jumplistpath); }
++	}
++	sprintf(RecentSessionsFile,"%s/RecentSessions",jumplistpath);
++	if( !existfile(RecentSessionsFile) ) {
++		ret = ERROR_FILE_NOT_FOUND;
++		value_length=200 ;
++		old_value = snewn(value_length, char);
++		*old_value = '\0';
++		*(old_value + 1) = '\0';
++	} else {
++		FILE *fp ;
++		if( (fp = fopen( RecentSessionsFile, "r" )) != NULL ) {
++			value_length = filesize( RecentSessionsFile ) ;
++			old_value = snewn(value_length+2, char);
++			fread (old_value, value_length, 1, fp ) ;
++			old_value[value_length]='\0';
++			old_value[value_length+1]='\0';
++			fclose(fp) ;
++		} else { ret = JUMPLISTREG_ERROR_VALUEREAD_FAILURE ;  }
++	}
++}
++else {
++#endif
++
+     ret = RegCreateKeyEx(HKEY_CURRENT_USER, reg_jumplist_key, 0, NULL,
+                          REG_OPTION_NON_VOLATILE, (KEY_READ | KEY_WRITE), NULL,
+                          &pjumplist_key, NULL);
+@@ -695,6 +1279,9 @@
+         *old_value = '\0';
+         *(old_value + 1) = '\0';
+     }
++#ifdef MOD_PERSO
++}
++#endif
+ 
+     /* Check validity of registry data: REG_MULTI_SZ value must end
+      * with \0\0. */
+@@ -743,6 +1330,16 @@
+         ++piterator_new;
+ 
+         /* Save the new list to the registry. */
++#ifdef MOD_PERSO
++if( get_param("INIFILE")==SAVEMODE_DIR ) {
++	FILE *fp ;
++	if( !GetReadOnlyFlag() )
++	if( (fp = fopen( RecentSessionsFile, "w" )) != NULL ) {
++		fwrite ( new_value, piterator_new - new_value, 1, fp ) ;
++		fclose(fp) ;
++	}
++} else
++#endif
+         ret = RegSetValueEx(pjumplist_key, reg_jumplist_value, 0, REG_MULTI_SZ,
+                             (BYTE *)new_value, piterator_new - new_value);
+ 
+@@ -760,7 +1357,13 @@
+         sfree(old_value);
+ 
+     /* Clean up and return. */
++#ifdef MOD_PERSO
++if( get_param("INIFILE")!=SAVEMODE_DIR ) {
++    RegCloseKey(pjumplist_key);
++}
++#else
+     RegCloseKey(pjumplist_key);
++#endif
+ 
+     if (ret != ERROR_SUCCESS) {
+         return JUMPLISTREG_ERROR_VALUEWRITE_FAILURE;

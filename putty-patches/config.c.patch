@@ -1,0 +1,1803 @@
+--- putty.orig/config.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/config.c	2025-11-10 01:57:18.000000000 +0300
+@@ -10,6 +10,22 @@
+ #include "dialog.h"
+ #include "storage.h"
+ 
++
++#ifdef MOD_RUTTY
++#include "script.h"
++#endif  /* rutty */
++#ifdef MOD_PERSO
++#include "kitty.h"
++#include "kitty_store.h"
++union control * ctrlHostnameEdit = NULL ;
++void MASKPASS( const int mode, char * password ) ;
++int stricmp(const char *s1, const char *s2) ;
++int GetReadOnlyFlag(void) ;
++#endif
++#ifdef MOD_ZMODEM
++#define ATOFFSET(data, offset) ( (void *) ( (char *)(data) + (offset) ) )
++#endif
++
+ #define PRINTER_DISABLED_STRING "None (printing disabled)"
+ 
+ #define HOST_BOX_TITLE "Host Name (or IP address)"
+@@ -168,6 +184,40 @@
+     }
+ }
+ 
++#ifdef MOD_PERSO
++void ReadAutoCommandFromFile( const char * filename ) ;
++void ReadInitScript( const char * filename ) ;
++int existfile( const char * filename );
++union control * ctrlScriptFileContentEdit = NULL, * ctrlAutoCommandContentEdit = NULL ;
++void conf_scriptfilesel_handler(union control *ctrl, dlgparam *dlg,
++			  void *data, int event)
++{
++    int key = ctrl->fileselect.context.i;
++    Conf *conf = (Conf *)data;
++
++    if (event == EVENT_REFRESH) {
++	dlg_filesel_set(ctrl, dlg, conf_get_filename(conf, key));
++    } else if (event == EVENT_VALCHANGE) {
++	Filename *filename = dlg_filesel_get(ctrl, dlg);
++	if( filename && existfile(filename->path) ) {
++		//conf_set_filename(conf, key, filename);
++		if( (filename->path[strlen(filename->path)-1]=='h') && (filename->path[strlen(filename->path)-2]=='s') && (filename->path[strlen(filename->path)-3]=='.') ) {
++			ReadAutoCommandFromFile(filename->path);
++			if( ctrlAutoCommandContentEdit ) dlg_editbox_set( ctrlAutoCommandContentEdit, dlg, conf_get_str(conf,CONF_autocommand));
++		} else {
++			ReadInitScript(filename->path);
++			if( ctrlScriptFileContentEdit ) dlg_editbox_set(ctrlScriptFileContentEdit, dlg, conf_get_str(conf,CONF_scriptfilecontent));
++		}
++		Filename * fn = filename_from_str( "" ) ;
++		conf_set_filename(conf,CONF_scriptfile,fn);
++		dlg_filesel_set(ctrl, dlg,  fn ) ;
++		filename_free(fn);
++	}
++        filename_free(filename);
++    }
++}
++#endif
++
+ void conf_fontsel_handler(union control *ctrl, dlgparam *dlg,
+                           void *data, int event)
+ {
+@@ -188,6 +238,9 @@
+                                 void *data, int event)
+ {
+     Conf *conf = (Conf *)data;
++#ifdef MOD_PERSO
++	ctrlHostnameEdit = ctrl ;
++#endif
+ 
+     /*
+      * This function works just like the standard edit box handler,
+@@ -202,6 +255,14 @@
+              */
+             dlg_label_change(ctrl, dlg, "Serial line");
+             dlg_editbox_set(ctrl, dlg, conf_get_str(conf, CONF_serline));
++#ifdef MOD_ADB
++        } else if (conf_get_int(conf, CONF_protocol) == PROT_ADB) {
++            char *saved_host = conf_get_str(conf, CONF_host);
++            dlg_label_change(ctrl, dlg, "-a: any, -d: usb, -e: emulator, or :serial");
++            if (!saved_host || !*saved_host)
++                saved_host = "-a";
++            dlg_editbox_set(ctrl, dlg, saved_host);
++#endif
+         } else {
+             dlg_label_change(ctrl, dlg, HOST_BOX_TITLE);
+             dlg_editbox_set(ctrl, dlg, conf_get_str(conf, CONF_host));
+@@ -659,22 +720,48 @@
+         if (ctrl->editbox.has_list) {
+             dlg_listbox_clear(ctrl, dlg);
+             dlg_listbox_add(ctrl, dlg, PRINTER_DISABLED_STRING);
++#ifdef MOD_PRINTCLIP
++	dlg_listbox_add(ctrl, dlg, PRINT_TO_CLIPBOARD_STRING);
++#endif
+             pe = printer_start_enum(&nprinters);
+             for (i = 0; i < nprinters; i++)
+                 dlg_listbox_add(ctrl, dlg, printer_get_name(pe, i));
+             printer_finish_enum(pe);
+         }
++#ifdef MOD_PRINTCLIP
++	printer = conf_get_str(conf, CONF_printer);
++ 	if ( printer )
++		dlg_editbox_set(ctrl, dlg, conf_get_str(conf,CONF_printer) ) ;
++ 	else if ( conf_get_int(conf,CONF_printclip) )
++ 		dlg_editbox_set(ctrl, dlg, PRINT_TO_CLIPBOARD_STRING);
++	else
++ 		dlg_editbox_set(ctrl, dlg, PRINTER_DISABLED_STRING);
++	dlg_update_done(ctrl, dlg);
++#else
+         printer = conf_get_str(conf, CONF_printer);
+         if (!printer)
+             printer = PRINTER_DISABLED_STRING;
+         dlg_editbox_set(ctrl, dlg, printer);
+         dlg_update_done(ctrl, dlg);
++#endif
+     } else if (event == EVENT_VALCHANGE) {
+         char *printer = dlg_editbox_get(ctrl, dlg);
++#ifdef MOD_PRINTCLIP
++	if (!strcmp(printer, PRINTER_DISABLED_STRING)) {
++		//printer[0] = '\0';
++ 		conf_set_int(conf,CONF_printclip,0);
++ 	} else if (!strcmp( printer, PRINT_TO_CLIPBOARD_STRING)) {
++		//printer[0] = '\0';
++		conf_set_int(conf,CONF_printclip,1);
++ 	}
++	conf_set_str(conf, CONF_printer, printer);
++	sfree(printer);
++#else
+         if (!strcmp(printer, PRINTER_DISABLED_STRING))
+             printer[0] = '\0';
+         conf_set_str(conf, CONF_printer, printer);
+         sfree(printer);
++#endif
+     }
+ }
+ 
+@@ -735,8 +822,154 @@
+     }
+ }
+ 
++#ifdef MOD_PERSO
++#include "kitty.h"
++int dlg_listbox_get(union control *ctrl, void *dlg, int index, char * pstr, int maxcount) ;
++int dlg_listbox_gettext(union control *ctrl, void *dlg, int index, char * pstr, int maxcount) ;
++
++int StringList_Add( char **list, const char *str ) ;
++int StringList_Exist( const char **list, const char * name ) ;
++void StringList_Del( char **list, const char * name ) ;
++void StringList_Up( char **list, const char * name ) ;
++
++void UpFolderInList( char * name ) ;
++
++int CreateFolderInPath( const char * d ) ;
++static void sessionsaver_handler(union control *ctrl, dlgparam *dlg, void *data, int event) ;
++char *stristr (const char *meule_de_foin, const char *aiguille) ;
++void RunPuTTY( HWND hwnd, char * param ) ;
++void RunConfig( Conf * conf ) ;
++int RunSession( HWND hwnd, const char * folder_in, char * session_in ) ;
++
++extern char ** FolderList ;
++
++static char * selectedsession = NULL ;
++
++extern char CurrentFolder[1024] ;
++union control * ctrlSessionList = NULL ;
++union control * ctrlSessionEdit = NULL ;
++union control * ctrlFolderList = NULL ;
++union control * ctrlProxyList = NULL ;
++
++int get_param( const char * val ) ;
++#ifndef SAVEMODE_REG
++#define SAVEMODE_REG 0
++#endif
++#ifndef SAVEMODE_DIR
++#define SAVEMODE_DIR 2
++#endif
++
++void SetInitCurrentFolder( const char * name ) { if( StringList_Exist((const char **)FolderList, name) ) strcpy( CurrentFolder, name ) ; }
++
++static void folder_handler(union control *ctrl, dlgparam *dlg,
++			   void *data, int event)
++{
++	int inc = 1 ;
++	int pfold = 0 ;
++	char buffer[1024] ;
++
++	Conf * conf = conf_copy( data ) ;
++	ctrlFolderList = ctrl ;
++
++	if( FolderList== NULL ) InitFolderList() ;
++
++    if (event == EVENT_REFRESH) {
++		dlg_update_start(ctrl, dlg);
++		dlg_listbox_clear(ctrl, dlg);
++
++		dlg_listbox_addwithid(ctrl, dlg, "Default", 0 ) ;
++		while( FolderList[inc] != NULL ) {
++			if( !strcmp( CurrentFolder, FolderList[inc] ) ) pfold=inc ;
++			if( strlen(FolderList[inc]) > 0 )
++				dlg_listbox_addwithid(ctrl, dlg, FolderList[inc], inc ) ;
++			inc++;
++			}
++		if( inc == 1 ) {
++			dlg_listbox_select(ctrl, dlg, 0) ;
++			}
++		else {
++			dlg_listbox_select(ctrl, dlg, pfold) ;
++			}
++		dlg_update_done(ctrl, dlg);
++    }
++	else if (event == EVENT_SELCHANGE) {
++		int i = dlg_listbox_index(ctrl, dlg);
++		dlg_listbox_get(ctrl, dlg, i, buffer, 1024) ;
++		conf_set_str( conf, CONF_folder, buffer ) ;
++		strcpy( CurrentFolder, buffer ) ;
++
++		if (i < 0)
++			i = AUTO;
++		else
++			i = dlg_listbox_getid(ctrl, dlg, i);
++		strcpy( buffer, dlg_editbox_get( ctrlSessionEdit, dlg ) ) ;
++
++		if( !strcmp( buffer, "" ) )
++			sessionsaver_handler( ctrlSessionList, dlg, data, EVENT_REFRESH ) ;
++		}
++	else if (event == EVENT_VALCHANGE) {
++		int i = dlg_listbox_index( ctrl, dlg ) ;
++		dlg_listbox_get(ctrl, dlg, i, buffer, 1024) ;
++
++		conf_set_str( conf, CONF_folder, buffer ) ; //strcpy( cfg->folder, buffer ) ;
++		strcpy( CurrentFolder, buffer ) ;
++		}
++	conf_free( conf ) ;
++	}
++#endif
++#ifdef MOD_PROXY
++#include "kitty_proxy.h"
++void proxy_selection_handler(union control *ctrl, dlgparam *dlg, void *data, int event) {
++    int i, j;
++    Conf *conf = (Conf *)data;
++    ctrlProxyList = ctrl ;
++    if (event == EVENT_REFRESH) {
++	/* Fetching this once at the start of the function ensures we
++	 * remember what the right value is supposed to be when
++	 * operations below cause reentrant calls to this function. */
++	char * oldproxy = conf_get_str(conf, CONF_proxyselection);
++	dlg_update_start(ctrl, dlg);
++	dlg_listbox_clear(ctrl, dlg);
++	for (i = 0; i < lenof(proxies); i++)  {
++		if( proxies[i].name==NULL ) break ;
++		dlg_listbox_addwithid(ctrl, dlg, proxies[i].name, proxies[i].val);
++	}
++	for (i =0, j = 0 ; i < lenof(proxies); i++) {
++		if( proxies[i].name==NULL ) break ;
++		if ( !strcmp(oldproxy,proxies[i].name) ) {
++		    dlg_listbox_select(ctrl, dlg, i);
++		    break;
++		}
++		j++;
++	}
++	if (i == lenof(proxies)) {    /* an unsupported setting was chosen */
++	    dlg_listbox_select(ctrl, dlg, 0);
++	    oldproxy = NULL;
++	}
++	dlg_update_done(ctrl, dlg);
++	if( oldproxy!=NULL ) conf_set_str(conf, CONF_proxyselection, oldproxy);    /* restore */
++    } else if (event == EVENT_SELCHANGE) {
++	int i = dlg_listbox_index(ctrl, dlg);
++	if (i < 0)
++	    i = 0;
++	else
++	    i = dlg_listbox_getid(ctrl, dlg, i);
++	conf_set_str(conf, CONF_proxyselection, proxies[i].name);
++    }
++}
++#endif
++
+ struct sessionsaver_data {
++#ifdef MOD_PERSO
++    union control *editbox, *listbox, *clearbutton, *loadbutton, *savebutton, *delbutton, *createbutton, *delfolderbutton, *arrangebutton
++#if (defined MOD_PERSO) && (!defined FLJ) && (defined MOD_STARTBUTTON)
++	, *startbutton
++#endif
++	;
++	union control *folderlist ;
++#else
+     union control *editbox, *listbox, *loadbutton, *savebutton, *delbutton;
++#endif
+     union control *okbutton, *cancelbutton;
+     struct sesslist sesslist;
+     bool midsession;
+@@ -761,15 +994,78 @@
+     dlgparam *dlg, Conf *conf, bool *maybe_launch)
+ {
+     int i = dlg_listbox_index(ssd->listbox, dlg);
++#ifdef MOD_PERSO
++	{
++	char sessionname[1024] ;
++	int j;
++	dlg_listbox_gettext(ctrlSessionList, dlg, i, sessionname, 1024 ) ;
++
++	if( selectedsession!=NULL ) { free(selectedsession); }
++	selectedsession = (char*)malloc(strlen(sessionname)+1);
++	strcpy(selectedsession,sessionname);
++
++	for( j=0; j<ssd->sesslist.nsessions; j++ ) {
++		if( !strcmp( ssd->sesslist.sessions[j], sessionname ) ) i = j ;
++	}
++	if( (get_param("INIFILE")==2/*SAVEMODE_DIR*/) && GetDirectoryBrowseFlag()
++		&& (sessionname[0]==' ')&&(sessionname[1]=='[')&&(sessionname[strlen(sessionname)-1]==']') ) { // On gère un sous-répertoire
++		sessionname[strlen(sessionname)-1]='\0';
++
++		strcpy( CurrentFolder, SetSessPath( sessionname+2 ) ) ;
++		if( strlen(CurrentFolder) == 0 ) strcpy( CurrentFolder, "Default" ) ;
++		conf_set_str(conf,CONF_folder,CurrentFolder);
++
++		ssd->savedsession[0]='\0';
++		get_sesslist(&ssd->sesslist, FALSE);
++		get_sesslist(&ssd->sesslist, TRUE);
++		dlg_refresh(ssd->listbox, dlg);
++		sessionsaver_handler( ctrlSessionList, dlg, conf, EVENT_REFRESH ) ;
++		return false ;
++		}
++	}
++#endif
+     bool isdef;
+     if (i < 0) {
+         dlg_beep(dlg);
+         return false;
+     }
+     isdef = !strcmp(ssd->sesslist.sessions[i], "Default Settings");
++#ifdef MOD_PERSO
++	if( (get_param("INIFILE")==SAVEMODE_DIR) && GetDirectoryBrowseFlag() ) {		// On charge en mode portable
++		if( !strcmp(FileExtension,"") ) {
++    load_settings(ssd->sesslist.sessions[i], conf);
++    sfree(ssd->savedsession);
++    ssd->savedsession = dupstr(isdef ? "" : ssd->sesslist.sessions[i]);
++		} else {
++			int j;
++			char sessionname[1024] ;
++			dlg_listbox_gettext(ctrlSessionList, dlg, i, sessionname, 1024 ) ;
++			for( j=0; j<ssd->sesslist.nsessions; j++ ) {
++				if( !strcmp( ssd->sesslist.sessions[j], sessionname ) ) i = j ;
++			}
++			strcat(sessionname,FileExtension);
++			load_settings(sessionname, conf);
++			sfree(ssd->savedsession);
++			sessionname[strlen(sessionname)-strlen(FileExtension)]='\0';
++			ssd->savedsession = dupstr(isdef ? "" : sessionname);
++		}
++		conf_set_str(conf,CONF_folder,CurrentFolder) ;
++	} else {										// On charge depuis le registre ou alors sans browse directory
++		load_settings(ssd->sesslist.sessions[i], conf);
++		strcpy( CurrentFolder, "Default" ) ;
++		if( conf_get_str(conf,CONF_folder) )
++		if( strlen( conf_get_str(conf,CONF_folder) )>0 ) {
++			strcpy( CurrentFolder, conf_get_str(conf,CONF_folder) ) ;
++			StringList_Add( FolderList, conf_get_str(conf,CONF_folder) ) ;
++		}
++		sfree(ssd->savedsession);
++		ssd->savedsession = dupstr(isdef ? "" : ssd->sesslist.sessions[i]);
++	}
++#else
+     load_settings(ssd->sesslist.sessions[i], conf);
+     sfree(ssd->savedsession);
+     ssd->savedsession = dupstr(isdef ? "" : ssd->sesslist.sessions[i]);
++#endif
+     if (maybe_launch)
+         *maybe_launch = !isdef;
+     dlg_refresh(NULL, dlg);
+@@ -779,6 +1075,129 @@
+     return true;
+ }
+ 
++#ifdef MOD_PERSO
++int filter_sessionname( const char * pattern, const char * sessionname, const char * folder, const char * savedsession ) {
++	char buffer[4092] ;
++	int lenpattern = strlen(pattern) ;
++
++	const char * searchpattern = savedsession+lenpattern ;
++	while( ((searchpattern[0]==' ')||(searchpattern[0]=='	'))&&(searchpattern[0]!='\0') ) searchpattern++ ;
++	if( stristr( savedsession, pattern ) != savedsession ) return 0 ;
++	if( strlen(searchpattern)==0 ) return 0 ;
++
++	if( stristr( savedsession, "host:" ) == savedsession ) {
++		GetSessionField( sessionname, "", "HostName", buffer ) ; if( stristr( buffer, searchpattern )!=NULL ) return 1 ;
++		GetSessionField( sessionname, "", "SFTPConnect", buffer ) ; if( stristr( buffer, searchpattern )!=NULL ) return 1 ;
++		GetSessionField( sessionname, "", "RemoteCommand", buffer ) ; if( stristr( buffer, searchpattern )!=NULL ) return 1 ;
++		GetSessionField( sessionname, "", "PortForwardings", buffer ) ; if( stristr( buffer, searchpattern )!=NULL ) return 1 ;
++		GetSessionField( sessionname, "", "WinTitle", buffer ) ; if( stristr( buffer, searchpattern )!=NULL ) return 1 ;
++	}
++	if( stristr( savedsession, "user:" ) == savedsession ) {
++		GetSessionField( sessionname, "", "HostName", buffer ) ; if( stristr( buffer, searchpattern )!=NULL ) return 1 ;
++		GetSessionField( sessionname, "", "UserName", buffer ) ; if( stristr( buffer, searchpattern )!=NULL ) return 1 ;
++		GetSessionField( sessionname, "", "LocalUserName", buffer ) ; if( stristr( buffer, searchpattern )!=NULL ) return 1 ;
++		GetSessionField( sessionname, "", "SFTPConnect", buffer ) ; if( stristr( buffer, searchpattern )!=NULL ) return 1 ;
++	}
++	if( stristr( savedsession, "comment:" ) == savedsession ) {
++		GetSessionField( sessionname, "", "Comment", buffer ) ; if( stristr( buffer, searchpattern )!=NULL ) return 1 ;
++
++	}
++	if( stristr( savedsession, "title:" ) == savedsession ) {
++		GetSessionField( sessionname, "", "WinTitle", buffer ) ; if( stristr( buffer, searchpattern )!=NULL ) return 1 ;
++
++	}
++	if( stristr( savedsession, "class:" ) == savedsession ) {
++		GetSessionField( sessionname, "", "WindowClass", buffer ) ; if( stristr( buffer, searchpattern )!=NULL ) return 1 ;
++
++	}
++	return 0 ;
++}
++
++int isSessionExist( struct sessionsaver_data *ssd, char * name ) {
++	int res = 0 ;
++	int j;
++	for( j=0; j<ssd->sesslist.nsessions; j++ ){
++		if( !strcmp( ssd->sesslist.sessions[j], name ) ) { res = 1 ; break ; }
++	}
++	return res ;
++	}
++
++void sessionlist_add( char** sessionslist, const char* val, int* pos, bool checkfext) {
++	if( !checkfext || !strcmp(FileExtension,"") ) {
++		sessionslist[*pos] = (char*)malloc( strlen(val)+1 ) ;
++		strcpy(sessionslist[*pos],val) ;
++		*pos = *pos + 1 ;
++	} else {
++		if( !strcmp(FileExtension,val+strlen(val)-strlen(FileExtension)) ) {
++			sessionslist[*pos] = (char*)malloc( strlen(val)+1 ) ;
++			strcpy(sessionslist[*pos],val) ;
++			sessionslist[*pos][strlen(sessionslist[*pos])-strlen(FileExtension)]='\0' ;	// Remove extension
++			*pos = *pos + 1 ;
++		}
++	}
++}
++
++void filter_session_portable(union control *ctrl, dlgparam *dlg, const int nb, const char** sessionslist, const char * savedsession, const char* CurrentFolder) {
++	int i, j=0; char **s ; bool * tabb ;
++	char folder[1024] ;
++	// init
++	s = (char**)malloc( nb*sizeof(char*)) ;
++	tabb = (bool*)malloc(nb*sizeof(bool)) ;
++	for( i=0 ; i<nb ; i++ ) { s[i] = NULL ; tabb[i] = true ; }
++
++	// Adding directories
++	if( GetDirectoryBrowseFlag() )
++	for( i=0 ; i<nb ; i++ ) if( tabb[i] ) {
++		if( !strcmp(sessionslist[i]," [..]") ) { sessionlist_add(s,sessionslist[i],&j,false) ; tabb[i] = false ;  }			// Add directory ..
++		else if( strstr(sessionslist[i]," [")==sessionslist[i] ) {									// Add other directories
++			if( !(strstr(sessionslist[i]," [.")==sessionslist[i]) ) sessionlist_add(s,sessionslist[i],&j,false) ;			// ... except if start with .
++			tabb[i] = false ;
++		}
++	}
++
++	// Managing browsedirectory setting
++	if( !GetDirectoryBrowseFlag() && strcmp(CurrentFolder,"Default") )
++	for( i=0 ; i<nb ; i++ ) if( tabb[i] ) {
++		GetSessionFolderName( sessionslist[i], folder ) ;
++		if( strcmp(CurrentFolder,folder) ) { tabb[i] = false ; }
++	}
++
++	// Adding Default Settings Session only on Main folder
++	for( i=0 ; i<nb ; i++ ) if( tabb[i] ) {
++		if( strstr(sessionslist[i],"Default Settings")==sessionslist[i] ) {
++			if( !strcmp(CurrentFolder,"Default") && SessPathIsInitial() ) sessionlist_add(s,sessionslist[i],&j,true) ;
++			tabb[i] = false ;
++		}
++	}
++
++	// Removing session that starts with __
++	for( i=0 ; i<nb ; i++ ) if( tabb[i] ) {
++		if( (sessionslist[i][0]=='_')&&(sessionslist[i][1]=='_') ) { tabb[i] = false ; }
++	}
++
++	// Adding other session depending on the filter
++	for( i=0 ; i<nb ; i++ ) if( tabb[i] ) {
++		if( !GetSessionFilterFlag() ) {						// On filter disable
++			sessionlist_add(s,sessionslist[i],&j,true) ;
++		} else if( stristr(sessionslist[i],savedsession)!=NULL ) {		// If filter match
++			sessionlist_add(s,sessionslist[i],&j,true) ;
++		}
++		tabb[i] = false ;
++	}
++
++	for( i=0 ; i<nb ; i++ ) {
++		if( s[i] != NULL ) {
++			dlg_listbox_add(ctrl, dlg, s[i]) ;
++			if( !strcmp(s[i],selectedsession) ) { dlg_listbox_select(ctrl, dlg, i); }
++		}
++	}
++	// cleaning
++	for( i=0 ; i<nb ; i++ ) { if( s[i] != NULL ) { free(s[i]) ; } }
++	free(tabb);
++	free(s);
++}
++#endif
++
+ static void sessionsaver_handler(union control *ctrl, dlgparam *dlg,
+                                  void *data, int event)
+ {
+@@ -788,20 +1207,72 @@
+ 
+     if (event == EVENT_REFRESH) {
+         if (ctrl == ssd->editbox) {
++#ifdef MOD_PERSO
++	    ctrlSessionEdit = ctrl ;
++	    if( selectedsession==NULL ) { selectedsession=(char*)malloc(1);strcpy(selectedsession,""); }
++#endif
+             dlg_editbox_set(ctrl, dlg, ssd->savedsession);
+         } else if (ctrl == ssd->listbox) {
+             int i;
+             dlg_update_start(ctrl, dlg);
+             dlg_listbox_clear(ctrl, dlg);
++#ifdef MOD_PERSO
++		if( ssd->savedsession!=NULL ) strcpy( ssd->savedsession, dlg_editbox_get( ssd->editbox, dlg ) ) ;
++		ctrlSessionList = ctrl ;
++		//if(get_param("INIFILE")==SAVEMODE_DIR) CleanFolderName( CurrentFolder ) ;
++		int j;
++		if( get_param("INIFILE")==SAVEMODE_DIR ) {
++			filter_session_portable(ctrl, dlg, ssd->sesslist.nsessions,ssd->sesslist.sessions, ssd->savedsession, CurrentFolder ) ;
++		}
++		else
++		for (i = 0, j=0; i < ssd->sesslist.nsessions; i++) {
++			char folder[1024] ;
++			strcpy( folder, "" ) ;
++			if( (get_param("INIFILE")==SAVEMODE_REG) || ((get_param("INIFILE")==SAVEMODE_DIR) && !GetDirectoryBrowseFlag()) ) { // Registry mode
++				GetSessionFolderName( ssd->sesslist.sessions[i], folder ) ;
++			}
++			if( GetPuttyFlag() ) { // In PuTTY mode => all sessions
++				dlg_listbox_add(ctrl, dlg, ssd->sesslist.sessions[i]);
++			}
++			else if( (ssd->sesslist.sessions[i][0]=='_') && (ssd->sesslist.sessions[i][1]=='_') ) { } // Do nothing if session name starts with __
++			else if( !GetSessionFilterFlag() ) // In registry mode without filter => all sessions
++				dlg_listbox_add(ctrl, dlg, ssd->sesslist.sessions[i]);
++			else { // In registry mode with filter
++				if( (!strcmp(CurrentFolder, "Default" )&&GetSessionsInDefaultFlag())
++				    || (!strcmp(CurrentFolder,folder)) ) {
++					if( (!strcmp( ssd->savedsession, "" ))
++					|| ( strlen(ssd->savedsession)<=1 )
++					|| ( filter_sessionname( "host:", ssd->sesslist.sessions[i], folder, ssd->savedsession ) )	/* Filtre sur le nom du host */
++					|| ( filter_sessionname( "user:", ssd->sesslist.sessions[i], folder, ssd->savedsession ) )
++					|| ( filter_sessionname( "comment:", ssd->sesslist.sessions[i], folder, ssd->savedsession ) )
++					|| ( filter_sessionname( "title:", ssd->sesslist.sessions[i], folder, ssd->savedsession ) )
++					|| ( filter_sessionname( "class:", ssd->sesslist.sessions[i], folder, ssd->savedsession ) )
++					|| ( stristr(ssd->sesslist.sessions[i],ssd->savedsession)!=NULL) ) {
++						dlg_listbox_add(ctrl, dlg, ssd->sesslist.sessions[i]) ;
++						if( !strcmp(ssd->sesslist.sessions[i],selectedsession) ) { dlg_listbox_select(ctrl, dlg, j); }
++						j++;
++						}
++					}
++				}
++
++			}
++	    dlg_update_done(ctrl, dlg);
++	    //if( get_param("INIFILE")!=SAVEMODE_DIR ) { dlg_listbox_select(ctrl,dlg,0) ; }
++#else
+             for (i = 0; i < ssd->sesslist.nsessions; i++)
+                 dlg_listbox_add(ctrl, dlg, ssd->sesslist.sessions[i]);
+             dlg_update_done(ctrl, dlg);
++#endif
++
+         }
+     } else if (event == EVENT_VALCHANGE) {
+         int top, bottom, halfway, i;
+         if (ctrl == ssd->editbox) {
+             sfree(ssd->savedsession);
+             ssd->savedsession = dlg_editbox_get(ctrl, dlg);
++#ifdef MOD_PERSO
++	sessionsaver_handler( ctrlSessionList, dlg, data, EVENT_REFRESH ) ;
++#endif
+             top = ssd->sesslist.nsessions;
+             bottom = -1;
+             while (top-bottom > 1) {
+@@ -830,10 +1301,38 @@
+              * double-click on the list box _and_ that session
+              * contains a hostname.
+              */
++#ifdef MOD_PERSO
+             if (load_selected_session(ssd, dlg, conf, &mbl) &&
+                 (mbl && ctrl == ssd->listbox && conf_launchable(conf))) {
++		if( conf_get_int(conf, CONF_protocol) != PROT_SERIAL ) {
++		     char buffer[1024] ;
++		     strcpy( buffer, conf_get_str( conf, CONF_password) ) ;
++		     MASKPASS( GetCryptSaltFlag(), buffer ) ;
++		     conf_set_str( conf, CONF_password, buffer ) ;
++		     memset( buffer, 0, strlen(buffer) ) ;
++		}
++		if( GetDblClickFlag()==1 ) {
++#if (!defined FLJ) && (defined MOD_STARTBUTTON)
++		    sessionsaver_handler( ssd->startbutton, dlg, data, EVENT_ACTION ) ;
++#endif
++		    sessionsaver_handler( ssd->clearbutton, dlg, data, EVENT_ACTION ) ;
++		    sessionsaver_handler( ctrlSessionList, dlg, data, EVENT_REFRESH ) ;
++		} else
+                 dlg_end(dlg, 1);       /* it's all over, and succeeded */
+             }
++	    	if( conf_get_int(conf, CONF_protocol) != PROT_SERIAL ) {
++		     char buffer[1024] ;
++		     strcpy( buffer, conf_get_str( conf, CONF_password) ) ;
++		     MASKPASS( GetCryptSaltFlag(), buffer ) ;
++		     conf_set_str( conf, CONF_password, buffer ) ;
++		     memset( buffer, 0, strlen(buffer) ) ;
++		}
++#else
++	    if (load_selected_session(ssd, dlg, conf, &mbl) &&
++		(mbl && ctrl == ssd->listbox && conf_launchable(conf))) {
++		dlg_end(dlg, 1);       /* it's all over, and succeeded */
++	    }
++#endif
+         } else if (ctrl == ssd->savebutton) {
+             bool isdef = !strcmp(ssd->savedsession, "Default Settings");
+             if (!ssd->savedsession[0]) {
+@@ -848,7 +1347,30 @@
+                                            ssd->sesslist.sessions[i]);
+             }
+             {
++#ifdef MOD_PERSO
++		conf_set_str( conf, CONF_folder, CurrentFolder ) ;
++		if( conf_get_int(conf, CONF_protocol) != PROT_SERIAL ) {
++		     char buffer[1024] ;
++		     strcpy( buffer, conf_get_str( conf, CONF_password) ) ;
++		     MASKPASS( GetCryptSaltFlag(), buffer ) ;
++		     conf_set_str( conf, CONF_password, buffer ) ;
++		     memset( buffer, 0, strlen(buffer) ) ;
++		}
++		char sessionname[1024];
++		strcpy(sessionname,ssd->savedsession);
++		if( strcmp(FileExtension,"") ) { strcat(sessionname,FileExtension); }
++		char *errmsg = save_settings(sessionname, conf);
++
++		if( conf_get_int(conf, CONF_protocol) != PROT_SERIAL ) {
++		     char buffer[1024] ;
++		     strcpy( buffer, conf_get_str( conf, CONF_password) ) ;
++		     MASKPASS( GetCryptSaltFlag(), buffer ) ;
++		     conf_set_str( conf, CONF_password, buffer ) ;
++		     memset( buffer, 0, strlen(buffer) ) ;
++		}
++#else
+                 char *errmsg = save_settings(ssd->savedsession, conf);
++#endif
+                 if (errmsg) {
+                     dlg_error_msg(dlg, errmsg);
+                     sfree(errmsg);
+@@ -858,23 +1380,57 @@
+             get_sesslist(&ssd->sesslist, true);
+             dlg_refresh(ssd->editbox, dlg);
+             dlg_refresh(ssd->listbox, dlg);
++#ifdef MOD_PERSO
++	    RepliqueToPuTTY( PUTTY_REG_POS ) ;
++#endif
+         } else if (!ssd->midsession &&
+                    ssd->delbutton && ctrl == ssd->delbutton) {
+             int i = dlg_listbox_index(ssd->listbox, dlg);
++#ifdef MOD_PERSO
++		// Pour recuperer le bon index de la session a supprimer quand il y le filtre des sessions
++		char sessionname[1024] ;
++		int j;
++		dlg_listbox_gettext(ctrlSessionList, dlg, i, sessionname, 1024 ) ;
++		for( j=0; j<ssd->sesslist.nsessions; j++ ){
++			if( !strcmp( ssd->sesslist.sessions[j], sessionname ) ) i = j ;
++		}
++
++	    if (i <= 0) {
++		dlg_beep(dlg);
++	    } else {
++		if( strcmp(FileExtension,"") ) { strcat(sessionname,FileExtension) ; }
++		del_settings(sessionname);
++#else
+             if (i <= 0) {
+                 dlg_beep(dlg);
+             } else {
+                 del_settings(ssd->sesslist.sessions[i]);
++
++#endif
+                 get_sesslist(&ssd->sesslist, false);
+                 get_sesslist(&ssd->sesslist, true);
+                 dlg_refresh(ssd->listbox, dlg);
+             }
++#ifdef MOD_PERSO
++	ssd->savedsession[0]='\0' ;
++	dlg_refresh(ssd->editbox, dlg) ;
++	sessionsaver_handler( ctrlSessionList, dlg, data, EVENT_REFRESH ) ;
++#endif
+         } else if (ctrl == ssd->okbutton) {
+             if (ssd->midsession) {
+                 /* In a mid-session Change Settings, Apply is always OK. */
+                 dlg_end(dlg, 1);
+                 return;
+             }
++#ifdef MOD_PERSO
++	if( conf_get_int(conf, CONF_protocol) != PROT_SERIAL ) {
++		     char buffer[1024] ;
++		     strcpy( buffer, conf_get_str( conf, CONF_password) ) ;
++		     MASKPASS( GetCryptSaltFlag(), buffer ) ;
++		     conf_set_str( conf, CONF_password, buffer ) ;
++		     memset( buffer, 0, strlen(buffer) ) ;
++		}
++#endif
+             /*
+              * Annoying special case. If the `Open' button is
+              * pressed while no host name is currently set, _and_
+@@ -913,6 +1469,120 @@
+         } else if (ctrl == ssd->cancelbutton) {
+             dlg_end(dlg, 0);
+         }
++#ifdef MOD_PERSO
++#if (defined MOD_PERSO) && (!defined FLJ) && (defined MOD_STARTBUTTON)
++	else if (ctrl == ssd->startbutton) {
++	char sessionname[1024];
++	if( conf_launchable(conf) ) {
++		RunConfig(conf) ;
++	} else if( (strlen(ssd->savedsession)>0) && isSessionExist(ssd,ssd->savedsession) ) {
++		strcpy( sessionname, ssd->savedsession ) ;
++		if( strcmp(FileExtension,"") ) { strcat(sessionname,FileExtension); }
++		//if( !RunSession( hwnd, CurrentFolder, sessionname ) ) {  dlg_beep(dlg) ; }
++		if( !RunSession( GetMainHwnd(), CurrentFolder, sessionname ) ) {  dlg_beep(dlg) ; }
++	} else if( dlg_last_focused(ctrl, dlg) == ssd->listbox ) {
++		Conf *conf2 = conf_new() ;
++		bool mbl = false;
++		char *oldsavedsession ;
++		oldsavedsession=(char*)malloc(strlen(ssd->savedsession)+1);strcpy(oldsavedsession,ssd->savedsession);
++		if (!load_selected_session(ssd, dlg, conf2, &mbl)) { dlg_beep(dlg); }
++		// If at this point we have a valid session, go!
++		if (mbl && conf_launchable(conf2)) {
++			conf_copy_into(conf,conf2); // structure copy
++			conf_set_str(conf,CONF_remote_cmd,"");
++			} else
++			dlg_beep(dlg);
++
++		strcpy( sessionname, ssd->savedsession ) ;
++		if( strcmp(FileExtension,"") ) { strcat(sessionname,FileExtension); }
++		//if (conf_launchable(conf)) { RunSession( hwnd, CurrentFolder, sessionname ) ; }
++		if (conf_launchable(conf)) { RunSession( GetMainHwnd(), CurrentFolder, sessionname ) ; }
++		strcpy(ssd->savedsession,oldsavedsession);
++		free(oldsavedsession);
++		conf_free(conf2);
++	} else { dlg_beep(dlg) ;
++	}
++
++	}
++#endif
++	else if (!ssd->midsession && // vide le nom de la session
++		   ssd->clearbutton && ctrl == ssd->clearbutton) {
++			SetInitCurrentFolder( "Default" );
++			folder_handler( ctrlFolderList, dlg, data, EVENT_REFRESH ) ;
++			char sessionname[1024];
++			strcpy(sessionname,"Default Settings");
++			if( strcmp(FileExtension,"") ) { strcat(sessionname,FileExtension); }
++			if(selectedsession!=NULL) { free(selectedsession) ; }
++			selectedsession = (char*)malloc(strlen(sessionname)+1) ;
++			strcpy(selectedsession,sessionname);
++			do_defaults(sessionname, conf) ;
++			if( !GetPuttyFlag() && GetProxySelectionFlag() ) {
++				conf_set_str(conf,CONF_proxyselection,"- Session defined proxy -");
++				proxy_selection_handler(ctrlProxyList, dlg, data, EVENT_REFRESH ) ;
++			}
++			conf_set_str(conf,CONF_host,"");
++			dlg_editbox_set(ctrlHostnameEdit, dlg,"");
++			if( strlen(ssd->savedsession) > 0 ) {
++				ssd->savedsession[0]='\0' ;
++				dlg_refresh(ssd->editbox, dlg) ;
++			}
++			sessionsaver_handler( ctrlSessionList, dlg, data, EVENT_REFRESH ) ;
++		}
++	else if (!ssd->midsession && // creer un nouveau folder
++		   ssd->createbutton && ctrl == ssd->createbutton) {
++			if( strlen(ssd->savedsession) > 0 ) {
++				if( !stricmp(ssd->savedsession,"Default") ) {
++					MessageBox( NULL, "Your are not allowed to create a folder called Default !", "Error", MB_OK|MB_ICONERROR ) ;
++				} else
++				if( !GetDirectoryBrowseFlag() ) {
++					InitFolderList() ;
++					StringList_Add( FolderList, ssd->savedsession ) ;
++					SaveFolderList();
++					folder_handler( ctrlFolderList, dlg, data, EVENT_REFRESH ) ;
++					ssd->savedsession[0] = '\0';
++					dlg_editbox_set( ctrlSessionEdit, dlg, "" ) ;
++					}
++				else {
++					if( !CreateFolderInPath( ssd->savedsession ) ) {
++						MessageBox( NULL, "Your are not allowed to create sessions folder directory", "Error", MB_OK|MB_ICONERROR ) ;
++					}
++					ssd->savedsession[0] = '\0';
++					dlg_editbox_set( ctrlSessionEdit, dlg, "" ) ;
++					get_sesslist(&ssd->sesslist, FALSE);
++					get_sesslist(&ssd->sesslist, TRUE);
++					dlg_refresh(ssd->listbox, dlg);
++					}
++				}
++		   }
++	else if (!ssd->midsession && // supprimer un folder
++		   ssd->delfolderbutton && ctrl == ssd->delfolderbutton) {
++		   if( strlen(CurrentFolder) > 0 ) {
++				if( !strcmp( CurrentFolder, "Default" ) )
++					MessageBox( NULL, "To delete Default folder is not allowed", "Deleting error", MB_OK|MB_ICONERROR );
++				else {
++					StringList_Del( FolderList, CurrentFolder ) ;
++					SaveFolderList() ;
++					InitFolderList() ;
++					strcpy( CurrentFolder,"Default" ) ;
++					folder_handler( ctrlFolderList, dlg, data, EVENT_REFRESH ) ;
++					ssd->savedsession[0] = '\0';
++					dlg_editbox_set( ctrlSessionEdit, dlg, "" ) ;
++					}
++				}
++		   }
++	else if (!ssd->midsession && // Reordonner les folders
++		   ssd->arrangebutton && ctrl == ssd->arrangebutton) {
++		   if( strlen(CurrentFolder) > 0 )
++			if( strcmp( CurrentFolder, "Default" ) ) {
++				StringList_Up( FolderList, CurrentFolder ) ;
++				SaveFolderList() ;
++				InitFolderList() ;
++				folder_handler( ctrlFolderList, dlg, data, EVENT_REFRESH ) ;
++				ssd->savedsession[0] = '\0';
++				dlg_editbox_set( ctrlSessionEdit, dlg, "" ) ;
++				}
++		   }
++#endif
+     }
+ }
+ 
+@@ -958,7 +1628,12 @@
+ }
+ 
+ struct colour_data {
++#ifdef MOD_TUTTYCOLOR
++	    union control *listbox, *redit, *gedit, *bedit, *button,
++	*bold_checkbox, *underline_checkbox, *selected_checkbox;
++#else
+     union control *listbox, *redit, *gedit, *bedit, *button;
++#endif
+ };
+ 
+ /* Array of the user-visible colour names defined in the list macro in
+@@ -969,6 +1644,62 @@
+     #undef CONF_COLOUR_NAME_DECL
+ };
+ 
++#ifdef MOD_TUTTYCOLOR
++void dlg_control_enable(union control *ctrl, void *dlg, int enable);
++static const int itemcolour[] = {
++    0, 1, 2, 0, 1, 2, 0, 0, 3, 3,
++    0, 1, 2, 0, 1, 2, 0, 1, 2, 0,
++    1, 2, 0, 1, 2, 0, 1, 2, 0, 1,
++    2, 0, 1, 2
++};
++
++static const int idxcolour[2][2][2][34] = {
++    {
++     {
++      {0, 2, 4, 5, 6, 8, 10, 12, 14, 16,
++       18, 20, -1, -1, -1, -1, -1, -1, -1, -1,
++       -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
++       -1, -1, -1, -1},		/* 0, 0, 0: !bold && !under && !selected */
++      {0, 2, 4, 5, 32, 33, 6, 8, 10, 12,
++       18, 20, -1, -1, -1, -1, -1, -1, -1, -1,
++       -1, -1, -1, -1}		/* 0, 0, 1: !bold && !under && selected */
++      },
++     {
++      {0, 22, 2, 23, 4, 5, 6, 24, 8, 25,
++       10, 26, 12, 27, 14, 28, 16, 29, 18, 30,
++       20, 31, -1, -1, -1, -1, -1, -1, -1, -1,
++       -1, -1, -1, -1},		/* 0, 1, 0: !bold && under && !selected */
++      {0, 22, 2, 23, 4, 5, 32, 33, 6, 24,
++       8, 25, 10, 26, 12, 27, 14, 28, 16, 29,
++       18, 30, 20, 31, -1, -1, -1, -1, -1, -1,
++       -1, -1, -1, -1}		/* 0, 1, 1: !bold && under && selected */
++      },
++     },
++    {
++     {
++      {0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
++       10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
++       20, 21, -1, -1, -1, -1, -1, -1, -1, -1,
++       -1, -1, -1, -1},		/* 1, 0, 0: bold && !under && !selected */
++      {0, 1, 2, 3, 4, 5, 32, 33, 6, 7,
++       8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
++       18, 19, 20, 21, -1, -1, -1, -1, -1, -1,
++       -1, -1, -1, -1}		/* 1, 0, 1: bold && !under && selected */
++      },
++     {
++      {0, 1, 22, 2, 3, 23, 4, 5, 6, 7,
++       24, 8, 9, 25, 10, 11, 26, 12, 13, 27,
++       14, 15, 28, 16, 17, 29, 18, 19, 30, 20,
++       21, 31, -1, -1},		/* 1, 1, 0: bold && under && !selected */
++      {0, 1, 22, 2, 3, 23, 4, 5, 32, 33,
++       6, 7, 24, 8, 9, 25, 10, 11, 26, 12,
++       13, 27, 14, 15, 28, 16, 17, 29, 18, 19,
++       30, 20, 21, 31}		/* 1, 1, 1: bold && under && selected */
++      },
++     }
++};
++#endif
++
+ static void colour_handler(union control *ctrl, dlgparam *dlg,
+                             void *data, int event)
+ {
+@@ -978,13 +1709,75 @@
+     bool update = false, clear = false;
+     int r, g, b;
+ 
++#ifdef MOD_TUTTYCOLOR
++    if (ctrl == cd->bold_checkbox) {
++	    	conf_set_int(conf,CONF_bold_colour,1);
++		dlg_control_enable(cd->bold_checkbox, dlg,0);
++	switch (event) {
++	case EVENT_REFRESH:
++	    dlg_checkbox_set(cd->bold_checkbox, dlg, conf_get_int(conf,CONF_bold_colour) );
++	    break;
++	case EVENT_VALCHANGE:
++	    conf_set_int(conf,CONF_bold_colour, dlg_checkbox_get(cd->bold_checkbox, dlg));
++	    dlg_refresh(cd->listbox, dlg);
++	    break;
++	};
++    } else if (ctrl == cd->underline_checkbox) {
++	switch (event) {
++	case EVENT_REFRESH:
++	    dlg_checkbox_set(cd->underline_checkbox, dlg,
++			     conf_get_int(conf,CONF_under_colour) );
++	    break;
++	case EVENT_VALCHANGE:
++	    conf_set_int( conf, CONF_under_colour, dlg_checkbox_get(cd->underline_checkbox, dlg) ) ;
++	    dlg_refresh(cd->listbox, dlg);
++	    break;
++	};
++    } else if (ctrl == cd->selected_checkbox) {
++	switch (event) {
++	case EVENT_REFRESH:
++	    dlg_checkbox_set(cd->selected_checkbox, dlg, conf_get_int(conf,CONF_sel_colour) );
++	    break;
++	case EVENT_VALCHANGE:
++	    conf_set_int( conf, CONF_sel_colour, dlg_checkbox_get(cd->selected_checkbox, dlg) ) ;
++	    dlg_refresh(cd->listbox, dlg);
++	    break;
++	};
++    };
++#endif
+     if (event == EVENT_REFRESH) {
+         if (ctrl == cd->listbox) {
+             int i;
+             dlg_update_start(ctrl, dlg);
+             dlg_listbox_clear(ctrl, dlg);
+             for (i = 0; i < lenof(colours); i++)
++#ifdef MOD_TUTTYCOLOR
++		/* This allows us to hide list items we don't need to
++		 * see: if bold-as-colour (or underline) turned off, we just hide those bold
++		 * choices to decrease user confusion. And, of course, it looks
++		 * lots cooler to have "jumping" controls. Feels more interactive. :)
++		 */
++	    {
++		switch (itemcolour[i]) {
++		case 0:
+                 dlg_listbox_add(ctrl, dlg, colours[i]);
++		    break;
++		case 1:
++		    if (conf_get_int(conf,CONF_bold_colour))
++			dlg_listbox_add(ctrl, dlg, colours[i]);
++		    break;
++		case 2:
++		    if (conf_get_int(conf,CONF_under_colour))
++			dlg_listbox_add(ctrl, dlg, colours[i]);
++		    break;
++		case 3:
++		    if (conf_get_int(conf,CONF_sel_colour))
++			dlg_listbox_add(ctrl, dlg, colours[i]);
++		};
++	    };
++#else
++		dlg_listbox_add(ctrl, dlg, colours[i]);
++#endif
+             dlg_update_done(ctrl, dlg);
+             clear = true;
+             update = true;
+@@ -997,6 +1790,17 @@
+                 clear = true;
+             } else {
+                 clear = false;
++#ifdef MOD_TUTTYCOLOR
++	    /* I know this looks a bit weird, but I just had no
++	     * other choice. Other way it would break existing code and
++	     * worse yet, existing saved session structure.
++	     * This way, underline colours are stored in last 10
++	     * positions of the colours array, not breaking anything.
++	     * But the price is some weird transformations based on
++	     * predefined index array.
++	     */
++	    i = idxcolour[conf_get_int(conf,CONF_bold_colour)][conf_get_int(conf,CONF_under_colour)][conf_get_int(conf,CONF_sel_colour)][i];
++#endif
+                 r = conf_get_int_int(conf, CONF_colours, i*3+0);
+                 g = conf_get_int_int(conf, CONF_colours, i*3+1);
+                 b = conf_get_int_int(conf, CONF_colours, i*3+2);
+@@ -1017,6 +1821,10 @@
+ 
+             i = dlg_listbox_index(cd->listbox, dlg);
+             if (i >= 0) {
++#ifdef MOD_TUTTYCOLOR
++    		i = idxcolour[conf_get_int(conf,CONF_bold_colour)][conf_get_int(conf,CONF_under_colour)][conf_get_int(conf,CONF_sel_colour)][i];
++
++#endif
+                 if (ctrl == cd->redit)
+                     conf_set_int_int(conf, CONF_colours, i*3+0, cval);
+                 else if (ctrl == cd->gedit)
+@@ -1037,6 +1845,9 @@
+              * EVENT_CALLBACK when it's finished and allow us to
+              * pick up the results.
+              */
++#ifdef MOD_TUTTYCOLOR
++	i = idxcolour[conf_get_int(conf,CONF_bold_colour)][conf_get_int(conf,CONF_under_colour)][conf_get_int(conf,CONF_sel_colour)][i];
++#endif
+             dlg_coloursel_start(ctrl, dlg,
+                                 conf_get_int_int(conf, CONF_colours, i*3+0),
+                                 conf_get_int_int(conf, CONF_colours, i*3+1),
+@@ -1050,6 +1861,9 @@
+              * return nonzero on success, or zero if the colour
+              * selector did nothing (user hit Cancel, for example).
+              */
++#ifdef MOD_TUTTYCOLOR
++	i = idxcolour[conf_get_int(conf,CONF_bold_colour)][conf_get_int(conf,CONF_under_colour)][conf_get_int(conf,CONF_sel_colour)][i];
++#endif
+             if (dlg_coloursel_results(ctrl, dlg, &r, &g, &b)) {
+                 conf_set_int_int(conf, CONF_colours, i*3+0, r);
+                 conf_set_int_int(conf, CONF_colours, i*3+1, g);
+@@ -1710,10 +2524,30 @@
+                                     HELPCTX(no_help),
+                                     sessionsaver_handler, P(ssd));
+     ssd->okbutton->button.isdefault = true;
++#ifdef MOD_PERSO
++    if( GetConfigBoxHeight() > 7 ) ssd->okbutton->generic.column = 0 ; else
++#endif
+     ssd->okbutton->generic.column = 3;
++#if (defined MOD_PERSO) && (!defined FLJ) && (defined MOD_STARTBUTTON)
++	if( (!midsession)&&(!GetPuttyFlag()) ) {
++		ssd->startbutton = ctrl_pushbutton(s, "Start", NO_SHORTCUT, HELPCTX(no_help), sessionsaver_handler, P(ssd));
++		if( GetConfigBoxHeight() > 7 ) ssd->startbutton->generic.column = 0 ; else ssd->startbutton->generic.column = 3;
++	}
++#endif
+     ssd->cancelbutton = ctrl_pushbutton(s, "Cancel", 'c', HELPCTX(no_help),
+                                         sessionsaver_handler, P(ssd));
+     ssd->cancelbutton->button.iscancel = true;
++#ifdef MOD_PERSO
++/*
++    if( strlen(conf_get_str(conf,CONF_host))==0 ) {
++	if( strlen(conf_get_str(conf,CONF_host_alt))>0 ) {
++		conf_set_str( conf, CONF_host, conf_get_str( conf, CONF_host_alt ) ) ;
++		conf_set_str( conf, CONF_host_alt, "" ) ;
++	}
++    }
++*/
++    if( GetConfigBoxHeight() > 7 ) ssd->cancelbutton->generic.column = 0 ; else
++#endif
+     ssd->cancelbutton->generic.column = 4;
+     /* We carefully don't close the 5-column part, so that platform-
+      * specific add-ons can put extra buttons alongside Open and Cancel. */
+@@ -1792,6 +2626,15 @@
+ 
+         ctrl_columns(s, 1, 100);
+     }
++#ifdef MOD_PROXY
++    if( !GetPuttyFlag() && GetProxySelectionFlag() ) {
++    if (!midsession) {
++        ctrl_droplist(s, "Proxy choice", NO_SHORTCUT, 60,
++		  HELPCTX(no_help),
++		  proxy_selection_handler, I(0));
++        }
++    }
++#endif
+ 
+     /*
+      * The Load/Save panel is available even in mid-session.
+@@ -1801,10 +2644,27 @@
+                     "Load, save or delete a stored session");
+     ctrl_columns(s, 2, 75, 25);
+     get_sesslist(&ssd->sesslist, true);
++#ifdef MOD_PERSO
++    ssd->editbox = ctrl_editbox(s, "Saved Sessions/New Folder", 'e', 100,
++				HELPCTX(session_saved),
++				sessionsaver_handler, P(ssd), P(NULL));
++
++    ssd->editbox->generic.column = 0;
++    if( !midsession && ( (get_param("INIFILE")!=2)||(!GetDirectoryBrowseFlag()) ) ) {
++	ssd->clearbutton = ctrl_pushbutton(s, "Clear", NO_SHORTCUT,
++					  HELPCTX(session_saved),
++					  sessionsaver_handler, P(ssd));
++
++	ssd->clearbutton->generic.column = 1;
++	} else {
++		ssd->clearbutton = NULL ;
++	}
++#else
+     ssd->editbox = ctrl_editbox(s, "Saved Sessions", 'e', 100,
+                                 HELPCTX(session_saved),
+                                 sessionsaver_handler, P(ssd), P(NULL));
+     ssd->editbox->generic.column = 0;
++#endif
+     /* Reset columns so that the buttons are alongside the list, rather
+      * than alongside that edit box. */
+     ctrl_columns(s, 1, 100);
+@@ -1813,7 +2673,12 @@
+                                 HELPCTX(session_saved),
+                                 sessionsaver_handler, P(ssd));
+     ssd->listbox->generic.column = 0;
++#ifdef MOD_PERSO
++	ssd->listbox->listbox.height = GetConfigBoxHeight() ;
++	ssd->listbox->listbox.hscroll = true ; /* Does nothing */
++#else
+     ssd->listbox->listbox.height = 7;
++#endif
+     if (!midsession) {
+         ssd->loadbutton = ctrl_pushbutton(s, "Load", 'l',
+                                           HELPCTX(session_saved),
+@@ -1827,6 +2692,67 @@
+         ssd->loadbutton = NULL;
+     }
+     /* "Save" button is permitted mid-session. */
++#ifdef MOD_PERSO
++    if( !GetReadOnlyFlag() ) {
++	if( get_param("INIFILE") == 1 )
++		ssd->savebutton = ctrl_pushbutton(s, "Save (f)", 'v', HELPCTX(session_saved), sessionsaver_handler, P(ssd));
++	else if( get_param("INIFILE") == 2 )
++		ssd->savebutton = ctrl_pushbutton(s, "Save (d)", 'v', HELPCTX(session_saved), sessionsaver_handler, P(ssd));
++	else
++		ssd->savebutton = ctrl_pushbutton(s, "Save", 'v',
++				      HELPCTX(session_saved),
++				      sessionsaver_handler, P(ssd));
++	ssd->savebutton->generic.column = 1;
++    } else { ssd->savebutton = NULL ; }
++
++    if( !midsession && !GetReadOnlyFlag() ) {
++	ssd->delbutton = ctrl_pushbutton(s, "Delete", 'd',
++					 HELPCTX(session_saved),
++					 sessionsaver_handler, P(ssd));
++	ssd->delbutton->generic.column = 1;
++    } else {
++	/* Disable the Delete button mid-session too, for UI consistency. */
++	ssd->delbutton = NULL;
++    }
++
++    if( GetConfigBoxHeight() > 7 ) { // On n'affiche les boutons KiTTY que si la taille de la config box le permet
++	if (!midsession && !GetReadOnlyFlag()) { // Bouton de creation d'un folder
++		ssd->createbutton = ctrl_pushbutton(s, "New folder", NO_SHORTCUT,
++					  HELPCTX(session_saved),
++					  sessionsaver_handler, P(ssd));
++		ssd->createbutton->generic.column = 1;
++	} else {
++		ssd->createbutton = NULL ;
++	}
++
++	if( !GetDirectoryBrowseFlag() ) {
++		if (!midsession && !GetReadOnlyFlag()) { // Bouton de suppression d'un folder
++			ssd->delfolderbutton = ctrl_pushbutton(s, "Del folder", NO_SHORTCUT,
++					  HELPCTX(session_saved),
++					  sessionsaver_handler, P(ssd));
++			ssd->delfolderbutton->generic.column = 1;
++		} else {
++			ssd->delfolderbutton = NULL ;
++		}
++	}
++
++	if( !GetDirectoryBrowseFlag() ) {
++		if ( !midsession && !GetReadOnlyFlag() ) { // Bouton d'arrange de l'ordre de la liste des folders
++			ssd->arrangebutton = ctrl_pushbutton(s, "Up folder", NO_SHORTCUT,
++					  HELPCTX(no_help),
++					  sessionsaver_handler, P(ssd));
++			ssd->arrangebutton->generic.column = 1;
++		} else {
++			ssd->arrangebutton = NULL ;
++		}
++	}
++
++	if( !GetDirectoryBrowseFlag() )
++		ctrl_droplist(s, "Folder", NO_SHORTCUT, 80,
++			  HELPCTX(no_help),
++			  folder_handler, I(CONF_folder)) ;
++    }
++#else
+     ssd->savebutton = ctrl_pushbutton(s, "Save", 'v',
+                                       HELPCTX(session_saved),
+                                       sessionsaver_handler, P(ssd));
+@@ -1840,6 +2766,7 @@
+         /* Disable the Delete button mid-session too, for UI consistency. */
+         ssd->delbutton = NULL;
+     }
++#endif
+     ctrl_columns(s, 1, 100);
+ 
+     s = ctrl_getset(b, "Session", "otheropts", NULL);
+@@ -1889,6 +2816,14 @@
+     ctrl_text(s, "(Log file name can contain &Y, &M, &D for date,"
+               " &T for time, &H for host name, and &P for port number)",
+               HELPCTX(logging_filename));
++#ifdef MOD_PERSO
++    ctrl_editbox(s, "Log rotation delay (sec)", NO_SHORTCUT, 50,
++		 HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_logtimerotation), I(-1) ) ;
++    ctrl_editbox(s, "Timestamp", NO_SHORTCUT, 100,
++		 HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_logtimestamp), I(1) ) ;
++#endif
+     ctrl_radiobuttons(s, "What to do if the log file already exists:", 'e', 1,
+                       HELPCTX(logging_exists),
+                       conf_radiobutton_handler, I(CONF_logxfovr),
+@@ -1914,6 +2849,58 @@
+                       conf_checkbox_handler, I(CONF_logomitdata));
+     }
+ 
++/* rutty: Session/Scripting panel */
++#ifdef MOD_RUTTY
++    if( !GetPuttyFlag() && (GetRuttyFlag()>0) ) {
++	ctrl_settitle(b, "Session/Scripting", "Scripting (RuTTY patch)");
++	s = ctrl_getset(b, "Session/Scripting", "Start", NULL);
++	 ctrl_filesel(s, "Script filename:", 'f',
++		"Scr Files (*.scr, *.txt)\0*.scr;*.txt\0All Files (*.*)\0*\0\0\0"
++		, TRUE, "Select filename for script replay", HELPCTX(no_help),
++		conf_filesel_handler, I(CONF_script_filename));
++	 ctrl_radiobuttons(s, NULL, 'm', 4, HELPCTX(no_help),
++          conf_radiobutton_handler, I(CONF_script_mode),
++          "Off", I(SCRIPT_STOP),
++          "Replay", I(SCRIPT_PLAY),
++          "Record", I(SCRIPT_RECORD),
++          NULL);
++
++   	s = ctrl_getset(b, "Session/Scripting", "Scripting", NULL);
++
++        ctrl_editbox(s, "line delay (ms)", 'd', 40, HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_script_line_delay), I(-1));
++
++	ctrl_editbox(s, "character delay (ms)", 'b', 40, HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_script_char_delay), I(-1));
++
++	ctrl_editbox(s, "start of condition/comment line", 'l', 40, HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_script_cond_line), I(1));
++
++    ctrl_radiobuttons(s, "CR/LF translation:", 't', 4, HELPCTX(no_help),
++          conf_radiobutton_handler,I(CONF_script_crlf),
++          "Off", I(SCRIPT_OFF),
++          "no LF", I(SCRIPT_NOLF),
++          "CR", I(SCRIPT_CR),
++          "Rec", I(SCRIPT_REC),
++          NULL);
++
++	ctrl_editbox(s, "halt on", 'x', 80, HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_script_halton), I(1));
++	ctrl_checkbox(s, "wait for response from host", 'r', HELPCTX(no_help),
++		  conf_checkbox_handler, I(CONF_script_enable));
++  ctrl_checkbox(s, "except for first command", 's', HELPCTX(no_help),
++		  conf_checkbox_handler, I(CONF_script_except));
++	ctrl_checkbox(s, "use conditions from file", 'v', HELPCTX(no_help),
++		  conf_checkbox_handler, I(CONF_script_cond_use));
++
++	ctrl_editbox(s, "timeout (sec)", 'u', 40, HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_script_timeout),I(-1));
++
++	ctrl_editbox(s, "wait for", 'k', 80, HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_script_waitfor),I(1));
++	}
++#endif  /* rutty */
++
+     /*
+      * The Terminal panel.
+      */
+@@ -1974,17 +2961,37 @@
+                       conf_radiobutton_bool_handler,
+                       I(CONF_bksp_is_delete),
+                       "Control-H", I(0), "Control-? (127)", I(1), NULL);
++#ifdef MOD_PERSO
++    ctrl_radiobuttons(s, "The Enter key", 'y', 2,
++		      HELPCTX(no_help),
++		      conf_radiobutton_handler,
++		      I(CONF_enter_sends_crlf),
++		      "CR", I(0), "CR LF", I(1), NULL);
++    ctrl_radiobuttons(s, "The Home and End keys", 'e', 3,
++		      HELPCTX(keyboard_homeend),
++		      conf_radiobutton_handler,
++		      I(CONF_rxvt_homeend),
++		      "Standard", I(0), "rxvt", I(1), "urxvt", I(2),
++		      "xterm", I(3), "FreeBSD1", I(4), "FreeBSD2", I(5),
++		      NULL);
++#else
+     ctrl_radiobuttons(s, "The Home and End keys", 'e', 2,
+                       HELPCTX(keyboard_homeend),
+                       conf_radiobutton_bool_handler,
+                       I(CONF_rxvt_homeend),
+                       "Standard", I(false), "rxvt", I(true), NULL);
++#endif
+     ctrl_radiobuttons(s, "The Function keys and keypad", 'f', 3,
+                       HELPCTX(keyboard_funkeys),
+                       conf_radiobutton_handler,
+                       I(CONF_funky_type),
+                       "ESC[n~", I(0), "Linux", I(1), "Xterm R6", I(2),
+-                      "VT400", I(3), "VT100+", I(4), "SCO", I(5), NULL);
++		      "VT400", I(3), "VT100+", I(4), "SCO", I(5),
++#ifdef MOD_TUTTY
++//		      "AT&T 513", I(6),
++//		      "Sun Xterm", I(8),
++#endif
++		      NULL);
+ 
+     s = ctrl_getset(b, "Terminal/Keyboard", "appkeypad",
+                     "Application keypad settings:");
+@@ -2013,6 +3020,12 @@
+                       "Make default system alert sound", I(BELL_DEFAULT),
+                       "Visual bell (flash window)", I(BELL_VISUAL), NULL);
+ 
++#ifdef MOD_PERSO
++   ctrl_checkbox(s, "Put window on foreground on bell", NO_SHORTCUT,
++		  HELPCTX(no_help),
++		  conf_checkbox_handler, I(CONF_foreground_on_bell) ) ;
++#endif
++
+     s = ctrl_getset(b, "Terminal/Bell", "overload",
+                     "Control the bell overload behaviour");
+     ctrl_checkbox(s, "Bell is temporarily disabled when over-used", 'd',
+@@ -2082,7 +3095,11 @@
+     ctrl_checkbox(s, "Disable bidirectional text display",
+                   'd', HELPCTX(features_bidi), conf_checkbox_handler,
+                   I(CONF_no_bidi));
+-
++#ifdef MOD_PERSO
++    ctrl_checkbox(s, "Disable focus reporting",
++		  NO_SHORTCUT, HELPCTX(no_help), conf_checkbox_handler,
++		  I(CONF_no_focus_rep));
++#endif
+     /*
+      * The Window panel.
+      */
+@@ -2113,6 +3130,17 @@
+     ctrl_editbox(s, "Lines of scrollback", 's', 50,
+                  HELPCTX(window_scrollback),
+                  conf_editbox_handler, I(CONF_savelines), I(-1));
++#if MOD_PERSO
++	/*
++	 * PuttyFeatures: Scroll Lines
++	 */
++	ctrl_text(s, "Set the number of lines to scroll back per wheel turn."
++		"   Use  -1 for half screen,  -2 full screen",
++		HELPCTX(colours_config));
++	ctrl_editbox(s, "Lines scrolled per turn", 'l', 50,
++		HELPCTX(window_scrollback),
++		conf_editbox_handler, I(CONF_scrolllines), I(-1));
++#endif
+     ctrl_checkbox(s, "Display scrollbar", 'd',
+                   HELPCTX(window_scrollback),
+                   conf_checkbox_handler, I(CONF_scrollbar));
+@@ -2166,6 +3194,127 @@
+                  conf_editbox_handler,
+                  I(CONF_window_border), I(-1));
+ 
++#ifdef MOD_PERSO
++	if( !GetPuttyFlag() ) {
++    /*
++     * Brad's The Window/Position & Icon panel.
++     */
++	/* BKG */
++    s = ctrl_getset(b, "Window/Appearance", "position",
++		    "Remember Window Position");
++    /**/
++    ctrl_checkbox(s, "Remember Window Positions", NO_SHORTCUT,
++		  HELPCTX(no_help),
++		  conf_checkbox_handler, I(CONF_save_windowpos) ) ;
++    ctrl_editbox(s, "Top:", NO_SHORTCUT, 20,
++		 HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_ypos), I(-1) ) ;
++    ctrl_editbox(s, "Left:", NO_SHORTCUT, 20,
++		 HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_xpos), I(-1) ) ;
++	}
++
++    if( !GetPuttyFlag() && (GetIconeFlag()>0) ) {
++    s = ctrl_getset(b, "Window/Appearance", "icon",
++		    "Define the window icon");
++    c = ctrl_editbox(s, "Icon (from internal resources)", NO_SHORTCUT, 40,
++			 HELPCTX(no_help),
++			 conf_editbox_handler, I(CONF_icone), I(-1) ) ;
++    ctrl_filesel(s, "External icon file:", NO_SHORTCUT,
++		     FILTER_ICON_FILES, FALSE, "Select icon file",
++		     HELPCTX(no_help),
++		     conf_filesel_handler, I(CONF_iconefile) ) ;
++
++    }
++#endif
++#if (defined MOD_BACKGROUNDIMAGE) && (!defined FLJ)
++	if( !GetPuttyFlag() && GetBackgroundImageFlag() ) {
++    /*
++     * The Window/Background panel.
++     * (This would really belong in Appearance but we overflowed -- to much
++     * stuff on one page otherwise).
++     */
++    str = dupprintf("Configure the background of %s's window", appname);
++    ctrl_settitle(b, "Window/Back.&Image", str);
++    sfree(str);
++
++    s = ctrl_getset(b, "Window/Back.&Image", "bg_style",
++            "Background settings");
++    ctrl_radiobuttons(s, "Background Style:", NO_SHORTCUT, 3,
++              HELPCTX(no_help),
++              conf_radiobutton_handler,
++              I(CONF_bg_type),
++              "Solid", NO_SHORTCUT, I(0),  // TODO: Define shortcuts for these.
++              "Desktop", NO_SHORTCUT, I(1),
++              "Image", NO_SHORTCUT, I(2),
++              NULL);
++
++    s = ctrl_getset(b, "Window/Back.&Image", "bg_wp_img_settings",
++            "Desktop and image settings");
++    ctrl_editbox(s, "Opacity: (negative with Image for gradient)", NO_SHORTCUT, 20,
++		 HELPCTX(no_help),
++		 conf_editbox_handler,
++		 I(CONF_bg_opacity), I(-1) ) ;
++    ctrl_editbox(s, "Slideshow:", NO_SHORTCUT, 20,
++		 HELPCTX(no_help),
++		 conf_editbox_handler,
++		 I(CONF_bg_slideshow), I(-1) ) ;
++
++    s = ctrl_getset(b, "Window/Back.&Image", "bg_img_settings",
++            "Image settings");
++    ctrl_filesel(s, "Image file: (or #RRGGBB for gradient)", NO_SHORTCUT,
++		     FILTER_IMAGE_FILES, FALSE, "Select background image file",
++		     HELPCTX(no_help),
++		     conf_filesel_handler, I(CONF_bg_image_filename)  );
++    ctrl_radiobuttons(s, "Image placement:", NO_SHORTCUT, 3,
++              HELPCTX(no_help),
++              conf_radiobutton_handler,
++              I(CONF_bg_image_style),
++              "Tile", NO_SHORTCUT, I(0),  // TODO: Define shortcuts for these.
++              "Center", NO_SHORTCUT, I(1),
++              "Stretch", NO_SHORTCUT, I(2),
++              "Absolute (X,Y)", NO_SHORTCUT, I(3),
++	      "Blank back.", NO_SHORTCUT, I(4),
++	      "Stretch+", NO_SHORTCUT, I(5),
++              NULL);
++
++    ctrl_editbox(s, "Absolute Left (X):", NO_SHORTCUT, 20,
++		 HELPCTX(no_help),
++		 conf_editbox_handler,
++		 I(CONF_bg_image_abs_x), I(-1) ) ;
++    ctrl_editbox(s, "Absolute Top (Y):", NO_SHORTCUT, 20,
++		 HELPCTX(no_help),
++		 conf_editbox_handler,
++		 I(CONF_bg_image_abs_y), I(-1) ) ;
++    ctrl_radiobuttons(s, "Image placement is relative to:", NO_SHORTCUT, 2,
++              HELPCTX(no_help),
++              conf_radiobutton_handler,
++              I(CONF_bg_image_abs_fixed),
++              "Desktop", NO_SHORTCUT, I(0),  // TODO: Define shortcuts for these.
++              "Terminal Window", NO_SHORTCUT, I(1),
++              NULL);
++
++      }
++#endif
++#ifdef MOD_PERSO
++        static char transTitle[256]="Window/Transparency" ;
++        if( !GetPuttyFlag() ) {
++			if( GetTransparencyFlag() ) ctrl_settitle(b, transTitle, "Options controlling transparency");
++
++	}
++
++	if( !GetPuttyFlag() && GetTransparencyFlag() ) {
++    s = ctrl_getset(b, transTitle, "bg_transparency",
++            "Transparency setting");
++    ctrl_editbox(s, "Transparency:", NO_SHORTCUT, 20,
++		 HELPCTX(no_help),
++		 conf_editbox_handler,
++		 I(CONF_transparencynumber), I(-1) ) ;
++    ctrl_text(s, "	from 0 (visible) to 255 (transparent)", HELPCTX(no_help));
++    ctrl_text(s, "	-1 to disable completely", HELPCTX(no_help));
++	 }
++#endif
++
+     /*
+      * The Window/Behaviour panel.
+      */
+@@ -2178,6 +3327,18 @@
+     ctrl_editbox(s, "Window title:", 't', 100,
+                  HELPCTX(appearance_title),
+                  conf_editbox_handler, I(CONF_wintitle), I(1));
++#ifdef MOD_PERSO
++if( !GetPuttyFlag() ) {
++      ctrl_text(s, "     %%f: folder name", HELPCTX(appearance_title));
++      ctrl_text(s, "     %%h: hostname", HELPCTX(appearance_title));
++      ctrl_text(s, "     %%p: port number", HELPCTX(appearance_title));
++      ctrl_text(s, "     %%P: protocol name", HELPCTX(appearance_title));
++      ctrl_text(s, "     %%s: session name", HELPCTX(appearance_title));
++      ctrl_text(s, "     %%u: username", HELPCTX(appearance_title));
++      ctrl_text(s, "     %%l: forwarded local ports list", HELPCTX(appearance_title));
++      ctrl_text(s, "     %%d: forwarded dynamic ports list", HELPCTX(appearance_title));
++}
++#endif
+     ctrl_checkbox(s, "Separate window and icon titles", 'i',
+                   HELPCTX(appearance_title),
+                   conf_checkbox_handler,
+@@ -2187,6 +3348,13 @@
+     ctrl_checkbox(s, "Warn before closing window", 'w',
+                   HELPCTX(behaviour_closewarn),
+                   conf_checkbox_handler, I(CONF_warn_on_close));
++#ifdef MOD_DISABLEALTGR
++if( !GetPuttyFlag() ) {
++    ctrl_checkbox(s, "Disable AltGr menu", NO_SHORTCUT,
++		  HELPCTX(no_help),
++		  conf_checkbox_handler, I(CONF_disablealtgr));
++}
++#endif
+ 
+     /*
+      * The Window/Translation panel.
+@@ -2318,6 +3486,20 @@
+                       "Both", I(3),
+                       NULL);
+ 
++#ifdef MOD_TUTTYCOLOR
++    cd = (struct colour_data *) ctrl_alloc(b, sizeof(struct colour_data));
++    memset(cd , 0, sizeof(*cd ));
++    cd->bold_checkbox =
++	ctrl_checkbox(s, "Bolded text is a different colour", NO_SHORTCUT,
++		      HELPCTX(no_help), colour_handler, P(cd));
++    cd->underline_checkbox =
++	ctrl_checkbox(s, "Underlined text is a different colour", NO_SHORTCUT,
++		      HELPCTX(no_help), colour_handler, P(cd));
++    cd->selected_checkbox =
++	ctrl_checkbox(s, "Selected text is a different colour", NO_SHORTCUT,
++		      HELPCTX(no_help), colour_handler, P(cd));
++#endif
++
+     str = dupprintf("Adjust the precise colours %s displays", appname);
+     s = ctrl_getset(b, "Window/Colours", "adjust", str);
+     sfree(str);
+@@ -2325,7 +3507,9 @@
+               " Modify button to change its appearance.",
+               HELPCTX(colours_config));
+     ctrl_columns(s, 2, 67, 33);
++#ifndef MOD_TUTTYCOLOR
+     cd = (struct colour_data *)ctrl_alloc(b, sizeof(struct colour_data));
++#endif
+     cd->listbox = ctrl_listbox(s, "Select a colour to adjust:", 'u',
+                                HELPCTX(colours_config), colour_handler, P(cd));
+     cd->listbox->generic.column = 0;
+@@ -2360,6 +3544,11 @@
+                      HELPCTX(connection_keepalive),
+                      conf_editbox_handler, I(CONF_ping_interval),
+                      I(-1));
++#ifdef MOD_PERSO
++    	ctrl_editbox(s, "Anti-idle string", NO_SHORTCUT, 50,
++		HELPCTX(no_help),
++		conf_editbox_handler, I(CONF_antiidle), I(1) ) ;
++#endif
+ 
+         if (!midsession) {
+             s = ctrl_getset(b, "Connection", "tcp",
+@@ -2385,6 +3574,14 @@
+                           NULL);
+ #endif
+ 
++#ifdef MOD_RECONNECT
++	if( !GetPuttyFlag() && GetAutoreconnectFlag() ) {
++		s = ctrl_getset(b, "Connection", "reconnect", "Reconnect options");
++		ctrl_checkbox(s, "Attempt to reconnect on system wakeup", NO_SHORTCUT, HELPCTX(no_help), conf_checkbox_handler, I(CONF_wakeup_reconnect)) ;
++		ctrl_checkbox(s, "Attempt to reconnect on connection failure", NO_SHORTCUT, HELPCTX(no_help), conf_checkbox_handler, I(CONF_failure_reconnect)) ;
++	}
++#endif
++
+             {
+                 const char *label = backend_vt_from_proto(PROT_SSH) ?
+                     "Logical name of remote host (e.g. for SSH key lookup):" :
+@@ -2395,6 +3592,21 @@
+                              HELPCTX(connection_loghost),
+                              conf_editbox_handler, I(CONF_loghost), I(1));
+             }
++#ifdef MOD_PORTKNOCKING
++    // port knocking panel
++     if( !GetPuttyFlag() ) {
++//    ctrl_settitle(b, "Connection/Port knocking", "Options controlling port knocking") ;
++    s = ctrl_getset(b, "Connection", "PortKnocking",
++			"Port knocking sequence");
++    ctrl_editbox(s, "Sequence:",  NO_SHORTCUT, 100,
++		 HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_portknockingoptions), I(1));
++    ctrl_text(s, "The sequence is a list of port:protocol separated by comma. Valid protocols are tcp and udp.",HELPCTX(no_help));
++    ctrl_text(s, "Special protocol 's' is used to include pause between knocks.",HELPCTX(no_help));
++    ctrl_text(s, "Ex: 2001:tcp, 1:s, 2002:udp",HELPCTX(no_help));
++	}
++#endif
++
+         }
+ 
+         /*
+@@ -2426,6 +3638,29 @@
+                 sfree(userlabel);
+             }
+ 
++#ifdef MOD_PERSO
++	if( !GetPuttyFlag() ) {
++#ifndef MOD_NOPASSWORD
++	c = ctrl_editbox(s, "Auto-login password", NO_SHORTCUT, 50,
++		     HELPCTX(no_help),
++		     conf_editbox_handler, I(CONF_password), I(1) ) ;
++	//if( !debug_flag )
++	    c->editbox.password = 1;
++#endif
++	ctrlAutoCommandContentEdit = ctrl_editbox(s, "Command", NO_SHORTCUT, 74,
++		     HELPCTX(no_help),
++		     conf_editbox_handler, I(CONF_autocommand), I(1) ) ;
++	ctrl_filesel(s, "Auto-command/Login script file:", NO_SHORTCUT,
++			"Auto-command Files (*.sh)\0*.sh\0Login script Files (*.scr, *.txt)\0*.scr;*.txt\0All Files (*.*)\0*\0\0\0"
++			 ,FALSE, "Select the login script file to load",
++			 HELPCTX(no_help),
++			 conf_scriptfilesel_handler, I(CONF_scriptfile) ) ;
++	ctrlScriptFileContentEdit = ctrl_editbox(s, "Login script content:", NO_SHORTCUT, 60,
++		     HELPCTX(no_help),
++		     conf_editbox_handler, I(CONF_scriptfilecontent), I(1) ) ;
++	}
++#endif
++
+             s = ctrl_getset(b, "Connection/Data", "term",
+                             "Terminal details");
+             ctrl_editbox(s, "Terminal-type string", 't', 50,
+@@ -2469,7 +3704,11 @@
+ 
+     }
+ 
++#ifdef MOD_PROXY
++    if (!midsession || debug_flag ) {
++#else
+     if (!midsession) {
++#endif
+         /*
+          * The Connection/Proxy panel.
+          */
+@@ -2958,6 +4197,12 @@
+                       HELPCTX(ssh_tunnels_portfwd_localhost),
+                       conf_checkbox_handler,
+                       I(CONF_rport_acceptall));
++#ifdef MOD_PERSO
++	ctrl_checkbox(s, "Print Dynamic ports in window title",NO_SHORTCUT,
++		      HELPCTX(no_help),
++		      conf_checkbox_handler,
++		      I(CONF_ssh_tunnel_print_in_title));
++#endif
+ 
+         ctrl_columns(s, 3, 55, 20, 25);
+         c = ctrl_text(s, "Forwarded ports:", HELPCTX(ssh_tunnels_portfwd));
+@@ -2973,7 +4218,11 @@
+         pfd->listbox = ctrl_listbox(s, NULL, NO_SHORTCUT,
+                                     HELPCTX(ssh_tunnels_portfwd),
+                                     portfwd_handler, P(pfd));
++#ifdef MOD_PERSO
++	pfd->listbox->listbox.height = 12 ;
++#else
+         pfd->listbox->listbox.height = 3;
++#endif
+         pfd->listbox->listbox.ncols = 2;
+         pfd->listbox->listbox.percentages = snewn(2, int);
+         pfd->listbox->listbox.percentages[0] = 20;
+@@ -3069,8 +4318,119 @@
+                           HELPCTX(ssh_bugs_rsa1),
+                           sshbug_handler, I(CONF_sshbug_rsa1));
+         }
+-    }
+ 
++#ifdef MOD_PERSO
++	if( !GetPuttyFlag() ) {
++	    ctrl_settitle(b, "Connection/SSH/PSCP and WinSCP",
++			  "PSCP and WinSCP integration");
++
++           s = ctrl_getset(b, "Connection/SSH/PSCP and WinSCP", "winSCPproto", "General protocol setting") ;
++	   ctrl_radiobuttons(s, "Prefered protocol:", NO_SHORTCUT, 4,
++              HELPCTX(no_help),
++              conf_radiobutton_handler,
++              I(CONF_winscpprot),
++              "scp", NO_SHORTCUT, I(0),
++              "sftp", NO_SHORTCUT, I(1),
++              "ftp", NO_SHORTCUT, I(2),
++              "ftps", NO_SHORTCUT, I(3),
++              "ftpes", NO_SHORTCUT, I(4),
++              "http", NO_SHORTCUT, I(5),
++              "https", NO_SHORTCUT, I(6),
++              NULL);
++
++	   s = ctrl_getset(b, "Connection/SSH/PSCP and WinSCP", "pscp", "PSCP integration") ;
++	   ctrl_checkbox(s, "Send file in current directory", NO_SHORTCUT,
++			  HELPCTX(no_help),
++			  conf_checkbox_handler,
++			  I(CONF_scp_auto_pwd));
++	   ctrl_editbox(s, "Remote directory (exclusive with previous setting)", NO_SHORTCUT, 100,
++		 HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_pscpremotedir),
++		 I(1));
++           ctrl_editbox(s, "PSCP options", NO_SHORTCUT, 100,
++		 HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_pscpoptions),
++		 I(1));
++
++	   s = ctrl_getset(b, "Connection/SSH/PSCP and WinSCP", "WinSCP", "WinSCP integration") ;
++	   ctrl_editbox(s, "SFTP connect ([user@]hostname[:port])", NO_SHORTCUT, 100,
++		 HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_sftpconnect),
++		 I(1));
++	   ctrl_editbox(s, "WinSCP additional options", NO_SHORTCUT, 100,
++		 HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_winscpoptions),
++		 I(1));
++	   ctrl_editbox(s, "WinSCP additional rawsettings", NO_SHORTCUT, 100,
++		 HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_winscprawsettings),
++		 I(1));
++	    ctrl_editbox(s, "Shell (scp mode only)", NO_SHORTCUT, 100,
++		 HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_pscpshell),
++		 I(1));
++	}
++#endif
++
++    }
++#ifdef MOD_ZMODEM
++    // z-modem panel
++     if( (!GetPuttyFlag())&&GetZModemFlag() ) {
++    ctrl_settitle(b, "Connection/ZModem",
++		      "Options controlling Z Modem transfers");
++   s = ctrl_getset(b, "Connection/ZModem", "download",
++			"Download folder");
++    ctrl_editbox(s, "Location:",  NO_SHORTCUT, 100,
++		 HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_zdownloaddir), I(1));
++
++    ctrl_settitle(b, "Connection/ZModem/rz",
++		  "rz path and options");
++
++    s = ctrl_getset(b, "Connection/ZModem/rz", "receive",
++			"Receive command");
++
++    ctrl_filesel(s, "Command rz:", NO_SHORTCUT,
++		 FILTER_EXE_FILES, FALSE, "Select command to receive zmodem data",
++		 HELPCTX(no_help),
++		 conf_filesel_handler, I(CONF_rzcommand) ) ;
++
++    ctrl_editbox(s, "Options", NO_SHORTCUT,
++		     50,
++		     HELPCTX(no_help),
++		     conf_editbox_handler, I(CONF_rzoptions), I(1));
++    ctrl_text(s, "Ctrl+X to quit rz before completing",
++	      HELPCTX(no_help));
++
++    ctrl_settitle(b, "Connection/ZModem/sz",
++		  "sz path and options");
++
++    s = ctrl_getset(b, "Connection/ZModem/sz", "send",
++			"Send command");
++
++    ctrl_filesel(s, "Command sz:", NO_SHORTCUT,
++		 FILTER_EXE_FILES, FALSE, "Select command to send zmodem data",
++		 HELPCTX(no_help),
++		 conf_filesel_handler, I(CONF_szcommand) ) ;
++
++    ctrl_editbox(s, "Options", NO_SHORTCUT,
++		     50,
++		     HELPCTX(no_help),
++		     conf_editbox_handler, I(CONF_szoptions), I(1));
++/**/
++	}
++#endif
++#ifdef MOD_PERSO
++	if( !GetPuttyFlag() ) {
++		ctrl_settitle(b, "Comment", "Options comments");
++		s = ctrl_getset(b, "Comment", "freecomment",
++			"Now you can add comments on your session");
++		ctrl_editbox(s, "Comment", NO_SHORTCUT, 100,
++		 HELPCTX(no_help),
++		 conf_editbox_handler, I(CONF_comment),
++		 I(1));
++		}
++#endif
+     if (DISPLAY_RECONFIGURABLE_PROTOCOL(PROT_SERIAL)) {
+         const BackendVtable *ser_vt = backend_vt_from_proto(PROT_SERIAL);
+ 
+@@ -3196,3 +4556,25 @@
+                       I(CONF_supdup_scroll));
+     }
+ }
++
++#ifdef MOD_ZMODEM
++/*
++ * The standard directory-selector handler expects the main `context'
++ * field to contain the `offsetof' a Filename field in the
++ * structure pointed to by `data'.
++ */
++void conf_directorysel_handler(union control *ctrl, void *dlg, void *data, int event) {
++    /*
++     * The standard file-selector handler expects the `context'
++     * field to contain the `offsetof' a Filename field in the
++     * structure pointed to by `data'.
++     */
++    int offset = ctrl->directoryselect.context.i;
++
++    if (event == EVENT_REFRESH) {
++	dlg_directorysel_set(ctrl, dlg, *(Filename *)ATOFFSET(data, offset));
++    } else if (event == EVENT_VALCHANGE) {
++	dlg_directorysel_get(ctrl, dlg, (Filename *)ATOFFSET(data, offset));
++    }
++}
++#endif

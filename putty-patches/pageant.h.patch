@@ -1,0 +1,16 @@
+--- putty.orig/pageant.h	2025-11-06 21:33:10.000000000 +0300
++++ putty/pageant.h	2025-11-12 01:06:40.000000000 +0300
+@@ -4,6 +4,13 @@
+ 
+ #include <stdarg.h>
+ 
++#ifdef MOD_PERSO
++NOTIFYICONDATA trayIcone ;
++int GetAskConfirmationFlag(void) ;
++int GetShowBalloonOnKeyUsage( void ) ;
++int ShowBalloonTip( NOTIFYICONDATA tnid, TCHAR  title[], TCHAR msg[] ) ;
++#endif
++
+ /*
+  * Upper limit on length of any agent message. Used as a basic sanity
+  * check on messages' length fields, and used by the Windows Pageant

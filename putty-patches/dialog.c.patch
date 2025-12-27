@@ -1,0 +1,28 @@
+--- putty.orig/dialog.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/dialog.c	2025-11-12 01:02:00.000000000 +0300
+@@ -462,6 +462,25 @@
+       case CTRL_FILESELECT:
+         sfree(ctrl->fileselect.title);
+         break;
++#ifdef MOD_ZMODEM
++      case CTRL_DIRECTORYSELECT:
++	sfree(ctrl->fileselect.title);
++	break;
++#endif
+     }
+     sfree(ctrl);
+ }
++
++#ifdef MOD_ZMODEM
++union control *ctrl_directorysel(struct controlset *s,char *label,char shortcut,
++			    char *title,
++			    intorptr helpctx, handler_fn handler,
++			    intorptr context)
++{
++    union control *c = ctrl_new(s, CTRL_DIRECTORYSELECT, helpctx, handler, context);
++    c->fileselect.label = label ? dupstr(label) : NULL;
++    c->fileselect.shortcut = shortcut;
++    c->fileselect.title = dupstr(title);
++    return c;
++}
++#endif

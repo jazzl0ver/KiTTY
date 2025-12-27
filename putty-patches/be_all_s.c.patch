@@ -1,0 +1,24 @@
+--- putty/be_all_s.c	2025-11-06 21:33:10.000000000 +0300
++++ putty.cyd/be_all_s.c	2025-11-09 00:36:27.000000000 +0300
+@@ -14,7 +14,11 @@
+  * have tiny little source modules containing nothing but
+  * declarations of appname, for as long as I can...
+  */
++#if (defined MOD_PERSO) && (!defined FLJ)
++char *appname = "KiTTY";
++#else
+ const char *const appname = "PuTTY";
++#endif
+ 
+ const int be_default_protocol = PROT_SSH;
+ 
+@@ -25,6 +29,9 @@
+     &rlogin_backend,
+     &supdup_backend,
+     &raw_backend,
++#ifdef MOD_ADB
++    &adb_backend,
++#endif
+     &sshconn_backend,
+     NULL
+ };

@@ -1,0 +1,13 @@
+--- putty.orig/windows/winhelp.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/windows/winhelp.c	2025-11-12 00:37:02.000000000 +0300
+@@ -18,7 +18,9 @@
+ void shutdown_help(void) { }
+ void launch_help(HWND hwnd, const char *topic) { }
+ void quit_help(HWND hwnd) { }
+-
++#ifdef MOD_PERSO
++int has_embedded_chm(void) { return 0 ; }
++#endif
+ #else
+ 
+ #include <htmlhelp.h>

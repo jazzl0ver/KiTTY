@@ -1,0 +1,199 @@
+--- putty.orig/logging.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/logging.c	2025-11-12 01:05:17.000000000 +0300
+@@ -25,6 +25,114 @@
+ static Filename *xlatlognam(Filename *s, char *hostname, int port,
+                             struct tm *tm);
+ 
++#ifdef MOD_PERSO
++int GetPuttyFlag(void) ;
++int mkdir(const char *path, int mode);
++int insert( char * ch, const char * c, const int ipos ) ;
++int del( char * ch, const int start, const int length ) ;
++int poss( const char * c, const char * ch ) ;
++int posi( const char * c, const char * ch, const int ipos ) ;
++static int LogMode = 1 ;
++int SwitchLogMode(void) { LogMode = abs( LogMode - 1 ) ; return LogMode ; }
++
++// Test l'existance du répertoire, sinon le créé
++void test_dir( Filename *filename ) {
++	int i ; char * name ;
++	if( filename == NULL ) return ;
++	if( strlen( filename_to_str(filename) ) == 0 ) return ;
++
++	if( ( name = (char*) malloc( strlen( filename_to_str(filename) ) + 1 ) ) != NULL ) {
++		strcpy( name, filename_to_str(filename) ) ;
++		for( i=strlen(name)-1; i>=0 ; i-- )
++			{ if( (name[i] == '\\') || (name[i]=='/' ) ) break ; }
++		if( i > 0 ) {
++			name[i] = '\0';
++			mkdir( name, 777 ) ;
++			}
++		free( name ) ;
++		}
++	}
++
++/* Procedure perso de conversion date (time_t) -> char* */
++size_t m_strftime( char *s, size_t max, const char *format, const struct tm *tm) {
++	char * nfor, b[128] ;
++	int p, i = 1 ;
++	size_t res ;
++
++	if( (nfor = (char*) malloc( strlen( format ) + 1024 )) == NULL ) return 0 ;
++	strcpy( nfor, format ) ;
++
++	sprintf( b, "%lu", mktime((struct tm*)tm) ) ;
++	while( (p=posi( "%s", nfor, i )) > 0 ) {
++		if( p==1 ) { del(nfor,p,2) ; insert(nfor,b,p); }
++		else if( nfor[p-2] != '%' ) { del(nfor,p,2) ; insert(nfor,b,p); }
++		i = p + 1 ;
++		}
++	while( (p=posi( "%t", nfor, i )) > 0 ) {
++		if( p==1 ) { del(nfor,p,2) ; insert(nfor,"	",p); }
++		else if( nfor[p-2] != '%' ) { del(nfor,p,2) ; insert(nfor,"	",p); }
++		i = p + 1 ;
++		}
++
++	res = strftime( s, max, nfor, tm ) ;
++
++	free( nfor ) ;
++	return res ;
++	}
++
++/* Procedure perso de conversion date (struct _SYSTEMTIME) -> char* */
++size_t t_strftime( char *s, size_t max, const char *format, const struct tm tm, const SYSTEMTIME st ) {
++	char * nfor, b[128] ;
++	int p, i = 1 ;
++	//struct tm tm ;
++	size_t res = 0 ;
++
++	if( (nfor = (char*) malloc( strlen( format ) + 1024 )) == NULL ) return 0 ;
++	strcpy( nfor, format ) ;
++
++	sprintf( b, "%03u", st.wMilliseconds ) ;
++	while( (p=posi( "%f", nfor, i )) > 0 ) {
++		if( p==1 ) { del(nfor,p,2) ; insert(nfor,b,p); }
++		else if( nfor[p-2] != '%' ) { del(nfor,p,2) ; insert(nfor,b,p); }
++		i = p + 1 ;
++	}
++
++	res = m_strftime( s, max, nfor, &tm ) ;
++
++	free( nfor ) ;
++
++	return res ;
++	}
++
++int log_writetimestamp( struct LogContext *ctx ) {
++// "%m/%d/%Y %H:%M:%S "
++	if( strlen(conf_get_str(ctx->conf,CONF_logtimestamp) )==0 )  return 1 ;
++	char buf[128] = "" ;
++
++	if( poss( "%f", conf_get_str(ctx->conf,CONF_logtimestamp) ) ) {
++		SYSTEMTIME sysTime ;
++		GetLocalTime( &sysTime ) ;
++		time_t temps = time( 0 ) ;
++		struct tm tm = * localtime( &temps ) ;
++		t_strftime( buf, 127, conf_get_str(ctx->conf,CONF_logtimestamp), tm, sysTime ) ;
++		}
++	else {
++		time_t temps = time( 0 ) ;
++		struct tm tm = * localtime( &temps ) ;
++		m_strftime( buf, 127, conf_get_str(ctx->conf,CONF_logtimestamp), &tm ) ;
++		}
++
++	fwrite(buf, 1, strlen(buf), ctx->lgfp);
++	return 1;
++	}
++
++static int timestamp_newline = 1 ;
++static int timestamp_newfile = 0 ;
++
++void timestamp_change_filename( void ) { timestamp_newfile = 1 ; timestamp_newline = 1 ; }
++static void logfopen_callback(void *handle, int mode) ;
++void logfile_reinit(void *handle) { if(handle!=NULL) { struct LogContext *ctx = (struct LogContext *)handle; logfclose(ctx) ; logfopen_callback(ctx,2) ; } }
++#endif
+ /*
+  * Internal wrapper function which must be called for _all_ output
+  * to the log file. It takes care of opening the log file if it
+@@ -38,6 +146,14 @@
+      * to one of L_OPENING, L_OPEN or L_ERROR. Hence we process all of
+      * those three _after_ processing L_CLOSED.
+      */
++#ifdef MOD_PERSO
++	if( !LogMode ) return ;
++	if( timestamp_newfile ) {
++		if (ctx->state == L_OPEN) { logfclose(ctx);}
++		timestamp_newfile = 0 ;
++		}
++#endif
++
+     if (ctx->state == L_CLOSED)
+         logfopen(ctx);
+ 
+@@ -45,6 +161,13 @@
+         bufchain_add(&ctx->queue, data.ptr, data.len);
+     } else if (ctx->state == L_OPEN) {
+         assert(ctx->lgfp);
++#ifdef MOD_PERSO
++	if( !GetPuttyFlag() ) {
++		if( timestamp_newline ) { log_writetimestamp( ctx ) ; timestamp_newline = 0 ; }
++		char * c = (char*)(data.ptr+data.len-1) ;
++		if( c[0]=='\n' ) timestamp_newline = 1 ;
++	}
++#endif
+         if (fwrite(data.ptr, 1, data.len, ctx->lgfp) < data.len) {
+             logfclose(ctx);
+             ctx->state = L_ERROR;
+@@ -106,8 +229,13 @@
+         /* Write header line into log file. */
+         tm = ltime();
+         strftime(buf, 24, "%Y.%m.%d %H:%M:%S", &tm);
++#ifdef MOD_PERSO
++	logprintf(ctx, "=~=~=~=~=~=~=~=~=~=~=~= KiTTY log %s"
++		  " =~=~=~=~=~=~=~=~=~=~=~=\r\n", buf);
++#else
+         logprintf(ctx, "=~=~=~=~=~=~=~=~=~=~=~= PuTTY log %s"
+                   " =~=~=~=~=~=~=~=~=~=~=~=\r\n", buf);
++#endif
+     }
+ 
+     event = dupprintf("%s session log (%s mode) to file: %s",
+@@ -170,6 +298,10 @@
+         xlatlognam(conf_get_filename(ctx->conf, CONF_logfilename),
+                    conf_get_str(ctx->conf, CONF_host),
+                    conf_get_int(ctx->conf, CONF_port), &tm);
++#ifdef MOD_PERSO
++	test_dir( ctx->currlogfilename ) ;
++#endif
++
+ 
+     if (open_for_write_would_lose_data(ctx->currlogfilename)) {
+         int logxfovr = conf_get_int(ctx->conf, CONF_logxfovr);
+@@ -449,7 +581,11 @@
+ static Filename *xlatlognam(Filename *src, char *hostname, int port,
+                             struct tm *tm)
+ {
++#ifdef MOD_PERSO
++    char buf[100], *bufp;
++#else
+     char buf[32], *bufp;
++#endif
+     int size;
+     strbuf *buffer;
+     const char *s;
+@@ -479,8 +615,15 @@
+               case 't':
+                 size = strftime(buf, sizeof(buf), "%H%M%S", tm);
+                 break;
++#ifdef MOD_PERSO
++	      case 'h':
++	        strcpy(buf,hostname) ;
++	        int i ; while( (i=poss(":",buf))>0 ) { buf[i-1]='-' ; } // Pour gerer IPv6
++	        bufp=buf ;
++#else
+               case 'h':
+                 bufp = hostname;
++#endif
+                 size = strlen(bufp);
+                 break;
+               case 'p':

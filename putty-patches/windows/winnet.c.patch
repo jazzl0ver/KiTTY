@@ -1,0 +1,450 @@
+--- putty.orig/windows/winnet.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/windows/winnet.c	2025-11-12 00:40:08.000000000 +0300
+@@ -55,6 +55,9 @@
+     Plug *plug;
+     bufchain output_data;
+     bool connected;
++#ifdef MOD_ZMODEM
++	int closing; /* used when closing the connection, while we flush the remaining items */
++#endif
+     bool writable;
+     bool frozen; /* this causes readability notifications to be ignored */
+     bool frozen_readable; /* this means we missed at least one readability
+@@ -122,6 +125,15 @@
+ 
+ static tree234 *sktree;
+ 
++#ifdef MOD_PERSO
++#include "kitty.h"
++int get_param( const char * val ) ;
++#endif
++#ifdef MOD_ZMODEM
++int GetPuttyFlag(void) ;
++static int curpass;
++#endif
++
+ static int cmpfortree(void *av, void *bv)
+ {
+     NetSocket *a = (NetSocket *)av, *b = (NetSocket *)bv;
+@@ -315,6 +327,11 @@
+     }
+ 
+     sktree = newtree234(cmpfortree);
++#ifdef MOD_ZMODEM
++    if( (!GetPuttyFlag()) && GetZModemFlag() ) {
++	curpass = 1;
++    }
++#endif
+ }
+ 
+ void sk_cleanup(void)
+@@ -830,13 +847,71 @@
+     .peer_info = sk_net_peer_info,
+ };
+ 
+-static Socket *sk_net_accept(accept_ctx_t ctx, Plug *plug)
++#ifdef MOD_PERSO
++Socket sk_register(void *sock, Plug *plug)
+ {
+     DWORD err;
+     const char *errstr;
+     NetSocket *ret;
+ 
+     /*
++     * Create Socket structure.
++     */
++    ret = snew(NetSocket);
++     ret->sock.vt = &NetSocket_sockvt;
++    ret->error = NULL;
++    ret->plug = plug;
++    bufchain_init(&ret->output_data);
++#ifdef MOD_ZMODEM
++	if( (!GetPuttyFlag()) && GetZModemFlag() ) {
++		ret->closing = 0;
++	}
++#endif
++    ret->writable = 1;		       /* to start with */
++    ret->sending_oob = 0;
++    ret->outgoingeof = EOF_NO;
++    ret->frozen = 1;
++    ret->frozen_readable = 0;
++    ret->localhost_only = 0;	       /* unused, but best init anyway */
++    ret->pending_error = 0;
++    ret->parent = ret->child = NULL;
++    ret->addr = NULL;
++
++    ret->s = (SOCKET)sock;
++
++    if (ret->s == INVALID_SOCKET) {
++	err = p_WSAGetLastError();
++	ret->error = winsock_error_string(err);
++	return ret->sock;
++    }
++
++    ret->oobinline = 0;
++
++    /* Set up a select mechanism. This could be an AsyncSelect on a
++     * window, or an EventSelect on an event object. */
++    errstr = do_select(ret->s, 1);
++    if (errstr) {
++	ret->error = errstr;
++	return ret->sock;
++    }
++
++    add234(sktree, ret);
++
++    return ret->sock;
++}
++#endif
++
++#ifdef MOD_PERSO
++Socket *sk_net_accept(accept_ctx_t ctx, Plug *plug)
++#else
++static Socket *sk_net_accept(accept_ctx_t ctx, Plug *plug)
++#endif
++{
++    DWORD err;
++    char *errstr;
++    NetSocket *ret;
++
++    /*
+      * Create NetSocket structure.
+      */
+     ret = snew(NetSocket);
+@@ -844,6 +919,11 @@
+     ret->error = NULL;
+     ret->plug = plug;
+     bufchain_init(&ret->output_data);
++#ifdef MOD_ZMODEM
++	if( (!GetPuttyFlag()) && GetZModemFlag() ) {
++		ret->closing = 0;
++	}
++#endif
+     ret->writable = true;              /* to start with */
+     ret->sending_oob = 0;
+     ret->outgoingeof = EOF_NO;
+@@ -893,14 +973,20 @@
+         do_select(sock->s, false);
+         p_closesocket(sock->s);
+     }
+-
++#ifdef MOD_ZMODEM
++	if(!GetZModemFlag() || !sock->closing)     {
++        SockAddr thisaddr = sk_extractaddr_tmp(
++            sock->addr, &sock->step);
++        plug_log(sock->plug, 0, &thisaddr, sock->port, NULL, 0);
++    }
++#else
+     {
+         SockAddr thisaddr = sk_extractaddr_tmp(
+             sock->addr, &sock->step);
+         plug_log(sock->plug, PLUGLOG_CONNECT_TRYING,
+                  &thisaddr, sock->port, NULL, 0);
+     }
+-
++#endif
+     /*
+      * Open socket.
+      */
+@@ -1070,13 +1156,31 @@
+      * No matter what happened, put the socket back in the tree.
+      */
+     add234(sktree, sock);
+-
++#ifdef MOD_ZMODEM
++    if( (!GetPuttyFlag()) && GetZModemFlag() ) {
++	if( err && !sock->closing) {
++        SockAddr thisaddr = sk_extractaddr_tmp(
++            sock->addr, &sock->step);
++        plug_log(sock->plug, PLUGLOG_CONNECT_FAILED,
++                 &thisaddr, sock->port, sock->error, err);
++    }
++	}
++    else 
++    if (err) {
++        SockAddr thisaddr = sk_extractaddr_tmp(
++            sock->addr, &sock->step);
++        plug_log(sock->plug, PLUGLOG_CONNECT_FAILED,
++                 &thisaddr, sock->port, sock->error, err);
++    }
++#else
+     if (err) {
+         SockAddr thisaddr = sk_extractaddr_tmp(
+             sock->addr, &sock->step);
+         plug_log(sock->plug, PLUGLOG_CONNECT_FAILED,
+                  &thisaddr, sock->port, sock->error, err);
+     }
++#endif
++
+     return err;
+ }
+ 
+@@ -1095,6 +1199,11 @@
+     ret->plug = plug;
+     bufchain_init(&ret->output_data);
+     ret->connected = false;            /* to start with */
++#ifdef MOD_ZMODEM
++	if( (!GetPuttyFlag()) && GetZModemFlag() ) {
++		ret->closing = 0;
++	}
++#endif
+     ret->writable = false;             /* to start with */
+     ret->sending_oob = 0;
+     ret->outgoingeof = EOF_NO;
+@@ -1144,6 +1253,11 @@
+     ret->error = NULL;
+     ret->plug = plug;
+     bufchain_init(&ret->output_data);
++#ifdef MOD_ZMODEM
++	if( (!GetPuttyFlag()) && GetZModemFlag() ) {
++		ret->closing = 0;
++	}
++#endif
+     ret->writable = false;             /* to start with */
+     ret->sending_oob = 0;
+     ret->outgoingeof = EOF_NO;
+@@ -1317,6 +1431,43 @@
+     return &ret->sock;
+ }
+ 
++#ifdef NO_MOD_ZMODEM  /* A partir de 0.64.0.3 on prend le code normal */
++static void sk_tcp_really_close(Actual_Socket s)
++{
++    extern char *do_select(SOCKET skt, int startup);
++
++	if (s->child) {
++	sk_tcp_close((Socket)s->child);
++	s->child = NULL;
++	}
++
++    del234(sktree, s);
++    do_select(s->s, 0);
++    p_closesocket(s->s);
++    if (s->addr)
++	sk_addr_free(s->addr);
++    sfree(s);
++}
++
++static void sk_tcp_close(Socket sock)
++{
++    Actual_Socket s = (Actual_Socket) sock;
++
++	if (s->pending_error != 0) {
++		sk_tcp_really_close(s);
++		return;
++	}
++
++	if (s->child) {
++	sk_tcp_close((Socket)s->child);
++	s->child = NULL;
++	}
++
++	s->closing = curpass;
++}
++static void sk_net_close(Socket *sock) { return sk_tcp_close( *sock ) ; }
++#else
++
+ static void sk_net_close(Socket *sock)
+ {
+     NetSocket *s = container_of(sock, NetSocket, sock);
+@@ -1334,6 +1485,7 @@
+     delete_callbacks_for_context(s);
+     sfree(s);
+ }
++#endif
+ 
+ /*
+  * Deal with socket errors detected in try_send().
+@@ -1519,17 +1671,47 @@
+          * plug.
+          */
+         if (s->addr) {
++#ifdef MOD_ZMODEM
++	if( (!GetPuttyFlag()) && GetZModemFlag() ) {
++		if (!s->closing) {
+             SockAddr thisaddr = sk_extractaddr_tmp(
+                 s->addr, &s->step);
+             plug_log(s->plug, PLUGLOG_CONNECT_FAILED, &thisaddr, s->port,
+                      winsock_error_string(err), err);
++		}
++	}
++	else {
++            SockAddr thisaddr = sk_extractaddr_tmp(
++                s->addr, &s->step);
++            plug_log(s->plug, PLUGLOG_CONNECT_FAILED, &thisaddr, s->port,
++		     winsock_error_string(err), err);
++	}
++#else
++            SockAddr thisaddr = sk_extractaddr_tmp(
++                s->addr, &s->step);
++            plug_log(s->plug, PLUGLOG_CONNECT_FAILED, &thisaddr, s->port,
++		     winsock_error_string(err), err);
++#endif
+             while (err && s->addr && sk_nextaddr(s->addr, &s->step)) {
+                 err = try_connect(s);
+             }
+         }
++#ifdef MOD_ZMODEM
++	if( (!GetPuttyFlag()) && GetZModemFlag() ) {
++		if (err != 0 && !s->closing)
++			plug_closing(s->plug, winsock_error_string(err), err, 0);
++	return;
++	}
++	else {
+         if (err != 0)
+             plug_closing(s->plug, winsock_error_string(err), err, 0);
+         return;
++	}
++#else
++	if (err != 0)
++	    plug_closing(s->plug, winsock_error_string(err), err, 0);
++	return;
++#endif
+     }
+ 
+     noise_ultralight(NOISE_SOURCE_IOID, wParam);
+@@ -1589,6 +1771,20 @@
+                 break;
+             }
+         }
++#ifdef MOD_ZMODEM
++	if( (!GetPuttyFlag()) && GetZModemFlag() &&0 ) {
++	if( !s->closing ) {
++	if (ret < 0) {
++	    plug_closing(s->plug, winsock_error_string(err), err, 0);
++	} else if (0 == ret) {
++	    plug_closing(s->plug, NULL, 0, 0);
++	} else {
++	    plug_receive(s->plug, atmark ? 0 : 1, buf, ret);
++	}
++	}
++	}
++	else
++#endif
+         if (ret < 0) {
+             plug_closing(s->plug, winsock_error_string(err), err, 0);
+         } else if (0 == ret) {
+@@ -1609,6 +1805,10 @@
+         if (ret <= 0) {
+             int err = p_WSAGetLastError();
+             plug_closing(s->plug, winsock_error_string(err), err, 0);
++#ifdef MOD_ZMODEM
++	} else if( (!GetPuttyFlag()) && GetZModemFlag() && s->closing) {
++		return ;
++#endif
+         } else {
+             plug_receive(s->plug, 2, buf, ret);
+         }
+@@ -1619,6 +1819,13 @@
+         bufsize_before = s->sending_oob + bufchain_size(&s->output_data);
+         try_send(s);
+         bufsize_after = s->sending_oob + bufchain_size(&s->output_data);
++#ifdef MOD_ZMODEM
++	if( (!GetPuttyFlag()) && GetZModemFlag() ) {
++	if (bufsize_after < bufsize_before && !s->closing)
++		plug_sent(s->plug, bufsize_after);
++	}
++	else
++#endif
+         if (bufsize_after < bufsize_before)
+             plug_sent(s->plug, bufsize_after);
+         break;
+@@ -1631,7 +1838,14 @@
+                 err = p_WSAGetLastError();
+                 if (err == WSAEWOULDBLOCK)
+                     break;
++#ifdef MOD_ZMODEM
++		if( (!GetPuttyFlag()) && GetZModemFlag() && s->closing )
++			return ;
++#endif
+                 plug_closing(s->plug, winsock_error_string(err), err, 0);
++#ifdef MOD_ZMODEM
++		} else if( (!GetPuttyFlag()) && GetZModemFlag() && s->closing) {
++#endif
+             } else {
+                 if (ret)
+                     plug_receive(s->plug, 0, buf, ret);
+@@ -1671,14 +1885,83 @@
+ #endif
+         {
+           p_closesocket(t);      /* dodgy WinSock let nonlocal through */
++#ifdef MOD_ZMODEM
++	    } 
++		if( (!GetPuttyFlag()) && GetZModemFlag() ) {
++			if (!s->closing && plug_accepting(s->plug, sk_net_accept, actx)) {
++			p_closesocket(t);      /* denied or error */
++		}
++	    }
++	else {
++		if (plug_accepting(s->plug, sk_net_accept, actx)) {
++		p_closesocket(t);      /* denied or error */
++		}
++	    }
++#else
+         } else if (plug_accepting(s->plug, sk_net_accept, actx)) {
+           p_closesocket(t);      /* denied or error */
+         }
++#endif
+         break;
+       }
+     }
+ }
+ 
++#if (defined MOD_ZMODEM)
++struct netscheduler_tag {
++    int interval;
++    int pending;
++    long next;
++};
++
++static void netscheduler_schedule(struct netscheduler_tag *netscheduler);
++
++static void netscheduler_timer(void *ctx, long now)
++{
++    struct netscheduler_tag *netscheduler = (struct netscheduler_tag *)ctx;
++
++    if (netscheduler->pending && now - netscheduler->next >= 0) {
++		// net_pending_errors(); /* fonction supprimee en 0.64 */
++		netscheduler->pending = FALSE;
++		netscheduler_schedule(netscheduler);
++    }
++}
++
++static void netscheduler_schedule(struct netscheduler_tag *netscheduler)
++{
++    int next;
++
++    if (!netscheduler->interval) {
++	netscheduler->pending = FALSE;       /* cancel any pending ping */
++	return;
++    }
++
++    next = schedule_timer(netscheduler->interval * TICKSPERSEC,
++			 (void *) netscheduler_timer, netscheduler);
++    if (!netscheduler->pending || next < netscheduler->next) {
++	netscheduler->next = next;
++	netscheduler->pending = TRUE;
++    }
++}
++
++struct netscheduler_tag* netscheduler_new()
++{
++    struct netscheduler_tag* netscheduler = snew(struct netscheduler_tag);
++
++    netscheduler->interval = 1;
++    netscheduler->pending = FALSE;
++    netscheduler_schedule(netscheduler);
++
++    return netscheduler;
++}
++
++void netscheduler_free(struct netscheduler_tag* netscheduler)
++{
++    expire_timer_context(netscheduler);
++    sfree(netscheduler);
++}
++#endif
++
+ /*
+  * Special error values are returned from sk_namelookup and sk_new
+  * if there's a problem. These functions extract an error message,

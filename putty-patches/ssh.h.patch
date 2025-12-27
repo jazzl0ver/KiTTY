@@ -1,0 +1,18 @@
+--- putty.orig/ssh.h	2025-11-06 21:33:10.000000000 +0300
++++ putty/ssh.h	2025-11-12 01:13:24.000000000 +0300
+@@ -6,6 +6,15 @@
+ #include "network.h"
+ #include "misc.h"
+ 
++#ifdef MOD_PERSO
++void SetUsernameInConfig( const char * username ) ;
++char * ManagePassPhrase( const char * st ) ;
++void SetPasswordInConfig( const char * password ) ;
++void GetPasswordInConfig( char * p ) ;
++void CleanPassword( char * p ) ;
++int IsPasswordInConf(void) ;
++#endif
++
+ struct ssh_channel;
+ 
+ /*

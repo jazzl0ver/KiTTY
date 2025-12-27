@@ -1,3 +1,5 @@
 *.o
 *.map
 *.exe
+*.orig
+putty

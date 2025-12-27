@@ -1,0 +1,103 @@
+--- putty.orig/terminal.h	2025-11-06 21:33:10.000000000 +0300
++++ putty/terminal.h	2025-11-13 12:21:34.000000000 +0300
+@@ -151,6 +151,10 @@
+     bool big_cursor;
+ 
+     bool xterm_mouse_forbidden;
++#ifdef MOD_PERSO
++    int xterm_mouse_mode;              /* mouse event mode */
++    int xterm_mouse_protocol;          /* mouse protocol */
++#endif
+     int xterm_mouse;                   /* send mouse messages to host */
+     bool xterm_extended_mouse;
+     bool urxvt_extended_mouse;
+@@ -181,11 +185,27 @@
+ #define ANSI(x,y)       ((x)+((y)*256))
+ #define ANSI_QUE(x)     ANSI(x,1)
+ 
++#ifdef MOD_FAR2L
++/* far2l extensions support */
++//#define OSC_STR_MAX 2048
++// todo: allocate osc_string dynamically
++#define OSC_STR_MAX 1048576
++#else
+ #define OSC_STR_MAX 2048
++#endif
+     int osc_strlen;
+     char osc_string[OSC_STR_MAX + 1];
+     bool osc_w;
+ 
++#ifdef MOD_FAR2L
++    /* far2l */
++    int far2l_ext; // extensions mode on
++    bool is_apc; // currently processing APC sequence
++    int clip_allowed; // remote clipboard access is allowed
++    DWORD prev_uchar;
++    HWND notif_hwnd;
++#endif
++
+     char id_string[1024];
+ 
+     unsigned char *tabs;
+@@ -201,7 +221,12 @@
+ 
+         SEEN_OSC_P,
+         OSC_STRING, OSC_MAYBE_ST,
++#ifdef MOD_FAR2L
++    /* far2l extensions support */ SEEN_APC,
++    VT52_ESC,
++#else
+         VT52_ESC,
++#endif
+         VT52_Y1,
+         VT52_Y2,
+         VT52_FG,
+@@ -239,6 +264,10 @@
+ 
+     unsigned long last_graphic_char;
+ 
++#ifdef MOD_ZMODEM
++    int xyz_transfering;
++    struct zModemInternals *xyz_Internals;
++#endif
+     /*
+      * We maintain a full copy of a Conf here, not merely a pointer
+      * to it. That way, when we're passed a new one for
+@@ -328,6 +357,10 @@
+     bool no_applic_k;
+     bool no_dbackspace;
+     bool no_mouse_rep;
++#ifdef MOD_PERSO
++    bool no_focus_rep;
++    bool report_focus;
++#endif
+     bool no_remote_charset;
+     bool no_remote_resize;
+     bool no_remote_wintitle;
+@@ -336,7 +369,12 @@
+     bool utf8linedraw;
+     bool rect_select;
+     int remote_qtitle_action;
++#ifdef MOD_PERSO
++    int enter_sends_crlf;
++    int rxvt_homeend;
++#else
+     bool rxvt_homeend;
++#endif
+     bool scroll_on_disp;
+     bool scroll_on_key;
+     bool xterm_256_colour;
+@@ -393,6 +431,13 @@
+     bool win_scrollbar_update_pending;
+     bool win_palette_pending;
+     unsigned win_palette_pending_min, win_palette_pending_limit;
++
++#ifdef MOD_HYPERLINK
++ 	/*
++	 * HACK: PuttyTray / Nutty
++	 */
++	int url_update;
++#endif
+ };
+ 
+ static inline bool in_utf(Terminal *term)

@@ -1,0 +1,49 @@
+--- putty.orig/windows/wincons.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/windows/wincons.c	2025-11-12 00:23:26.000000000 +0300
+@@ -9,6 +9,11 @@
+ #include "putty.h"
+ #include "storage.h"
+ #include "ssh.h"
++
++#ifdef MOD_PERSO
++int GetAutoStoreSSHKeyFlag(void) ;
++#endif
++
+ #include "console.h"
+ 
+ void cleanup_exit(int code)
+@@ -66,6 +71,9 @@
+         ssh2_pick_default_fingerprint(fingerprints);
+ 
+     fprintf(stderr, common_fmt, keytype, fingerprints[fptype_default]);
++ #ifdef MOD_PERSO
++	if( !GetAutoStoreSSHKeyFlag() ) 
++#endif
+     if (console_batch_mode) {
+         fputs(console_abandoned_msg, stderr);
+         return 0;
+@@ -80,6 +88,13 @@
+ 
+         line[0] = '\0';    /* fail safe if ReadFile returns no data */
+ 
++#ifdef MOD_PERSO
++	if( GetAutoStoreSSHKeyFlag() ) { 
++		fprintf( stderr, "\nAutostore key is on\n" );
++		strcpy(line,"y\r\n"); 
++	} else {
++#endif
++
+         hin = GetStdHandle(STD_INPUT_HANDLE);
+         GetConsoleMode(hin, &savemode);
+         SetConsoleMode(hin, (savemode | ENABLE_ECHO_INPUT |
+@@ -87,6 +102,10 @@
+         ReadFile(hin, line, sizeof(line) - 1, &i, NULL);
+         SetConsoleMode(hin, savemode);
+ 
++#ifdef MOD_PERSO
++    }
++#endif
++
+         if (line[0] == 'i' || line[0] == 'I') {
+             fprintf(stderr, "Full public key:\n%s\n", keydisp);
+             if (fingerprints[SSH_FPTYPE_SHA256])

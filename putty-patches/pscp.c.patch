@@ -1,0 +1,67 @@
+--- putty.orig/pscp.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/pscp.c	2025-11-12 01:07:38.000000000 +0300
+@@ -42,14 +42,28 @@
+ static bool uploading = false;
+ 
+ static Backend *backend;
++#ifdef MOD_PERSO
++Conf *conf;
++#else
+ static Conf *conf;
++#endif
+ static bool sent_eof = false;
+ 
+ static void source(const char *src);
+ static void rsource(const char *src);
+ static void sink(const char *targ, const char *src);
+ 
++#ifdef MOD_PERSO
++void SetAutoStoreSSHKey( void ) ;
++#if (defined MOD_PERSO) && (!defined FLJ)
++char *appname = "PSCP";
++#else
+ const char *const appname = "PSCP";
++#endif
++#ifdef MOD_PORTKNOCKING
++int ManagePortKnocking( char* host, char *portstr ) ;
++#endif
++#endif
+ 
+ /*
+  * The maximum amount of queued data we accept before we stop and
+@@ -463,6 +477,10 @@
+ 
+     platform_psftp_pre_conn_setup(console_cli_logpolicy);
+ 
++#ifdef MOD_PORTKNOCKING
++    ManagePortKnocking(conf_get_str(conf,CONF_host),conf_get_str(conf,CONF_portknockingoptions));
++#endif
++
+     err = backend_init(backend_vt_from_proto(
+                            conf_get_int(conf, CONF_protocol)),
+                        pscp_seat, &backend, logctx, conf,
+@@ -2218,9 +2236,10 @@
+     printf("  -sshlog file\n");
+     printf("  -sshrawlog file\n");
+     printf("            log protocol details to a file\n");
+-    printf("  -logoverwrite\n");
+-    printf("  -logappend\n");
+-    printf("            control what happens when a log file already exists\n");
++#ifdef MOD_PERSO
++    printf("  -auto-store-sshkey\n");
++    printf("            store automatically the servers ssh keys\n");
++#endif
+     cleanup_exit(1);
+ }
+ 
+@@ -2309,6 +2328,10 @@
+             sanitise_stderr = true;
+         } else if (strcmp(argv[i], "-no-sanitise-stderr") == 0) {
+             sanitise_stderr = false;
++#ifdef MOD_PERSO
++    } else if( (strcmp(argv[i], "-auto_store_sshkey")==0) || (strcmp(argv[i], "-auto-store-sshkey") == 0) ) {
++	SetAutoStoreSSHKey();
++#endif
+         } else if (strcmp(argv[i], "--") == 0) {
+             i++;
+             break;

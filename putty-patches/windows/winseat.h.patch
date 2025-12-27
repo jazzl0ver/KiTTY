@@ -1,0 +1,12 @@
+--- putty.orig/windows/winseat.h	2025-11-06 21:33:10.000000000 +0300
++++ putty/windows/winseat.h	2025-11-12 01:00:03.000000000 +0300
+@@ -3,6 +3,9 @@
+  * and windlg.c.
+  */
+ 
++#ifdef MOD_FAR2L
++#pragma once
++#endif
+ typedef struct WinGuiSeat WinGuiSeat;
+ 
+ struct WinGuiSeat {

@@ -1,0 +1,155 @@
+--- putty.orig/windows/winplink.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/windows/winplink.c	2025-11-12 00:49:10.000000000 +0300
+@@ -12,6 +12,50 @@
+ #include "tree234.h"
+ #include "winsecur.h"
+ 
++#ifdef MOD_PERSO
++// Flag pour le fonctionnement en mode "portable" (gestion par fichiers)
++extern int IniFileFlag ;
++
++// Flag permettant la gestion de l'arborscence (dossier=folder) dans le cas d'un savemode=dir
++extern int DirectoryBrowseFlag ;
++
++#include "../../kitty_crypt.c"
++#include "../../kitty_commun.h"
++
++size_t win_seat_output_local(Seat *seat, bool is_stderr, const void *data, size_t len) { return 0 ; }
++int get_param( const char * val ) {
++	if( !stricmp( val, "INIFILE" ) ) { return IniFileFlag ; }
++	else if( !stricmp( val, "DIRECTORYBROWSE" ) ) { return DirectoryBrowseFlag ; }
++	return 0 ;
++}
++void SetPasswordInConfig( char * password ) {
++	int len ;
++	if( password!=NULL ) {
++		len = strlen( password ) ;
++		if( len > 126 ) len = 126 ;
++	}
++}
++void SetUsernameInConfig( char * username ) {
++	int len ;
++	if( username!=NULL ) {
++		len = strlen( username ) ;
++		if( len > 126 ) len = 126 ;
++	}
++}
++void debug_logevent( const char *fmt, ... ) {
++	va_list ap;
++	char *buf;
++	va_start(ap, fmt);
++	buf = dupvprintf(fmt, ap) ;
++	va_end(ap);
++	printf(buf) ;
++	free(buf);
++}
++#endif
++#ifdef MOD_PROXY
++#include "kitty_proxy.h"
++#endif
++
+ void cmdline_error(const char *fmt, ...)
+ {
+     va_list ap;
+@@ -30,7 +74,11 @@
+ 
+ static Backend *backend;
+ static LogContext *logctx;
++#ifdef MOD_PERSO
++Conf *conf;
++#else
+ static Conf *conf;
++#endif
+ 
+ static void plink_echoedit_update(Seat *seat, bool echo, bool edit)
+ {
+@@ -174,6 +222,10 @@
+     printf("            control what happens when a log file already exists\n");
+     printf("  -shareexists\n");
+     printf("            test whether a connection-sharing upstream exists\n");
++#ifdef MOD_PERSO
++    printf("  -auto-store-sshkey\n");
++    printf("            store automatically the servers ssh keys\n");
++#endif
+     exit(1);
+ }
+ 
+@@ -265,8 +317,63 @@
+     return true;
+ }
+ 
++#ifdef MOD_PORTKNOCKING
++int ManagePortKnocking( char* host, char *portknockseq ) ;
++#endif
++#ifdef MOD_PERSO
++char * AutoCommand = NULL ;
++void ManageAutocommand( struct handle *h ) {
++	char c = '\n' ;
++	while( strlen(AutoCommand) > 0 ) {
++		c = (char)AutoCommand[0] ;
++		if( c=='\\' ) {
++			if( AutoCommand[1]=='n' ) stdin_gotdata(h, "\n", 1, 0 ) ;
++			AutoCommand++ ;
++			c = '\n' ;
++			}
++		else stdin_gotdata(h, AutoCommand, 1, 0 ) ;
++		AutoCommand++ ;
++		}
++	if( c != '\n' ) stdin_gotdata(h, "\n", 1, 0 ) ;
++	}
++	
++int plink_main(int argc, char **argv) ;
++	
++int main(int argc, char **argv) {
++	int arc=0, ret=0, i ;
++	char **arv ;
++	
++	IniFileFlag = 0 ;
++	DirectoryBrowseFlag = 0 ;
++	
++	arv=(char**)malloc( argc*sizeof(char*) ) ;
++	for( i=0 ; i<argc ; i++ ) {
++		if( !strcmp(argv[i],"-folder" ) && (i<(argc-1)) ) {
++			i++ ;
++			printf( "Switching folder to %s\n", argv[i] ) ;
++			printf( "%s\n",SetSessPath( argv[i] ) );
++			SetSessPath( argv[i] ) ;
++		} else {
++			arv[arc]=(char*)malloc( strlen(argv[i]) +1 ) ;
++			strcpy(arv[arc],argv[i]) ;
++			arc++ ;
++		}
++	}
++	ret = plink_main( arc, arv ) ;
++	for( i=0 ; i<arc ; i++ )  free( arv[i] ) ;
++	free( arv ) ;
++	return ret ;
++}
++#endif
++
++#ifdef MOD_PERSO
++int plink_main(int argc, char **argv)
++{
++    LoadParametersLight() ;
++#else
+ int main(int argc, char **argv)
+ {
++#endif
+     int exitcode;
+     bool errors;
+     bool use_subsystem = false;
+@@ -438,6 +545,14 @@
+         else
+             return 1;
+     }
++#ifdef MOD_PROXY
++if( GetProxySelectionFlag() ) {
++	LoadProxyInfo( conf, conf_get_str(conf,CONF_proxyselection) ) ;
++}
++#endif
++#ifdef MOD_PORTKNOCKING
++    ManagePortKnocking(conf_get_str(conf,CONF_host),conf_get_str(conf,CONF_portknockingoptions));
++#endif
+ 
+     if (restricted_acl()) {
+         lp_eventlog(console_cli_logpolicy,

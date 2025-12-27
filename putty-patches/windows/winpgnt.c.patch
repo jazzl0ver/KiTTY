@@ -1,0 +1,309 @@
+--- putty.orig/windows/winpgnt.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/windows/winpgnt.c	2025-11-12 00:45:05.000000000 +0300
+@@ -21,6 +21,23 @@
+ 
+ #include <shellapi.h>
+ 
++#ifdef MOD_PERSO
++void scrumble_int();
++// Flag pour le fonctionnement en mode "portable" (gestion par fichiers)
++extern int IniFileFlag ;
++
++// Flag permettant la gestion de l'arborscence (dossier=folder) dans le cas d'un savemode=dir
++extern int DirectoryBrowseFlag ;
++
++#include "../../kitty_crypt.h"
++#include "../../kitty_commun.h"
++#include "../../kitty_store.h"
++#include "../storage.h"
++
++static char pphrase[2048]="";
++Conf *conf;
++#endif
++
+ #ifndef NO_SECURITY
+ #include <aclapi.h>
+ #ifdef DEBUG_IPC
+@@ -34,7 +51,9 @@
+ 
+ #define AGENT_COPYDATA_ID 0x804e50ba   /* random goop */
+ 
++#ifdef MOD_PERSO
+ #define APPNAME "Pageant"
++#endif
+ 
+ /* Titles and class names for invisible windows. IPCWINTITLE and
+  * IPCCLASSNAME are critical to backwards compatibility: WM_COPYDATA
+@@ -74,10 +93,16 @@
+ #define IDM_PUTTY              0x0090
+ #define IDM_SESSIONS_BASE      0x1000
+ #define IDM_SESSIONS_MAX       0x2000
++#ifdef MOD_PERSO
++#define PUTTY_REGKEY      "Software\\9bis.com\\KiTTY\\Sessions"
++#else
+ #define PUTTY_REGKEY      "Software\\SimonTatham\\PuTTY\\Sessions"
++#endif
++
+ #define PUTTY_DEFAULT     "Default%20Settings"
+ static int initial_menuitems_count;
+ 
++#ifndef MOD_INTEGRATED_AGENT
+ /*
+  * Print a modal (Really Bad) message box and perform a fatal exit.
+  */
+@@ -94,6 +119,7 @@
+     sfree(buf);
+     exit(1);
+ }
++#endif
+ 
+ static bool has_security;
+ 
+@@ -297,6 +323,7 @@
+     return 0;
+ }
+ 
++#ifndef MOD_INTEGRATED_AGENT
+ /*
+  * Warn about the obsolescent key file format.
+  */
+@@ -316,6 +343,7 @@
+ 
+     MessageBox(NULL, message, mbtitle, MB_OK);
+ }
++#endif
+ 
+ struct keylist_update_ctx {
+     bool enable_remove_controls;
+@@ -467,6 +495,13 @@
+         pps.dlgid = NULL;
+         pps.passphrase = NULL;
+         pps.comment = err;
++#ifdef MOD_PERSO
++	if( strlen(pphrase)>0 ) {
++	    pps.passphrase=(char*)malloc(strlen(pphrase)+1);
++	    strcpy(pps.passphrase,pphrase);
++        } 
++	else
++#endif
+         dlgret = DialogBoxParam(
+             hinst, MAKEINTRESOURCE(IDD_LOAD_PASSPHRASE),
+             NULL, PassphraseProc, (LPARAM) &pps);
+@@ -760,16 +795,95 @@
+     tnid.uID = 1;              /* unique within this systray use */
+     tnid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+     tnid.uCallbackMessage = WM_SYSTRAY;
++#ifdef MOD_INTEGRATED_AGENT
++    tnid.hIcon = hicon = LoadIcon(hinst, MAKEINTRESOURCE(901));
++#else
+     tnid.hIcon = hicon = LoadIcon(hinst, MAKEINTRESOURCE(201));
++#endif
++#ifdef MOD_PERSO
++    strcpy(tnid.szTip, "Kageant (KiTTY authentication agent)");
++#else
+     strcpy(tnid.szTip, "Pageant (PuTTY authentication agent)");
++#endif
+ 
+     res = Shell_NotifyIcon(NIM_ADD, &tnid);
+ 
++#ifdef MOD_PERSO
++	trayIcone = tnid ;
++#endif
++
+     if (hicon) DestroyIcon(hicon);
+ 
+     return res;
+ }
+ 
++#ifdef MOD_PERSO
++#include <sys/types.h>
++#include <dirent.h>
++#ifndef MOD_INTEGRATED_AGENT
++// Teste l'existance d'un repertoire
++int existdirectory( const char * filename ) {
++	struct _stat statBuf ;
++	
++	if( filename == NULL ) return 0 ;
++	if( strlen(filename)==0 ) return 0 ;
++	if( _stat( filename, &statBuf ) == -1 ) return 0 ;
++	
++	if( ( statBuf.st_mode & _S_IFMT ) == _S_IFDIR ) { return 1 ; }
++	else { return 0 ; }
++}
++#endif
++int MakeSessionMenu( HMENU session_menu, const int start_menuitem, const char * directory ) {
++	int index_menu = start_menuitem ;
++	MENUITEMINFO mii;
++		char buffer[MAX_PATH],fList[MAX_PATH];
++		DIR * dir ;
++		struct dirent * de ;
++		if( strlen(directory)>0 ) {
++			sprintf( buffer, ".\\Sessions\\%s", directory ) ;
++		} else {
++			sprintf( buffer, ".\\Sessions" ) ;
++		}
++		if( (dir=opendir(buffer)) != NULL ) {
++			while( (de=readdir(dir)) != NULL ) 
++			if( strcmp(de->d_name, ".")&&strcmp(de->d_name, "..") ) {
++				unmungestr( de->d_name, fList, MAX_PATH ) ;
++				char *newpath;
++				newpath = (char*)malloc( strlen(buffer)+strlen(de->d_name)+2 );
++				sprintf(newpath,"%s\\%s",buffer,de->d_name);
++				if( existdirectory(newpath) ) {
++					HMENU sub = CreateMenu();
++					if( strlen(directory)>0 ) {
++						sprintf(newpath,"%s/%s",directory,de->d_name);
++					} else {
++						sprintf(newpath,"%s",de->d_name);
++					}
++					index_menu=MakeSessionMenu(sub,index_menu,newpath);
++					AppendMenu( session_menu, MF_POPUP, (UINT_PTR)sub, fList ) ;
++					index_menu++;
++				} else if( !strcmp(FileExtension,"") || !strcmp(FileExtension,fList+strlen(fList)-strlen(FileExtension)) ) {
++					memset(&mii, 0, sizeof(mii));
++					mii.cbSize = sizeof(mii);
++					mii.fMask = MIIM_TYPE | MIIM_STATE | MIIM_ID;
++					mii.fType = MFT_STRING;
++					mii.fState = MFS_ENABLED;
++					mii.wID = (index_menu * 16) + IDM_SESSIONS_BASE;
++					if( strlen(directory)>0 ) {
++						sprintf(newpath,"%s/%s",directory,fList);
++					} else {
++						sprintf(newpath,"%s",fList);
++					}
++					mii.dwTypeData = newpath;
++					InsertMenuItem(session_menu, index_menu, true, &mii);
++					index_menu++;
++				}
++				free(newpath);
++			}
++		}
++	return index_menu ;
++}
++#endif
++
+ /* Update the saved-sessions menu. */
+ static void update_sessions(void)
+ {
+@@ -784,6 +898,20 @@
+     if (!putty_path)
+         return;
+ 
++#ifdef MOD_PERSO
++    if( IniFileFlag==2 ) {
++
++      for(num_entries = GetMenuItemCount(session_menu);
++	num_entries > initial_menuitems_count;
++	num_entries--)
++	RemoveMenu(session_menu, 0, MF_BYPOSITION);
++    
++	index_menu = 0;
++        index_menu = MakeSessionMenu( session_menu, index_menu, "" ) ;
++
++
++    } else {
++#endif
+     if(ERROR_SUCCESS != RegOpenKey(HKEY_CURRENT_USER, PUTTY_REGKEY, &hkey))
+         return;
+ 
+@@ -817,6 +945,10 @@
+ 
+     RegCloseKey(hkey);
+ 
++#ifdef MOD_PERSO
++    }
++#endif
++
+     if(index_menu == 0) {
+         mii.cbSize = sizeof(mii);
+         mii.fMask = MIIM_TYPE | MIIM_STATE;
+@@ -1351,6 +1483,7 @@
+     }
+ }
+ 
++#ifndef MOD_INTEGRATED_AGENT
+ void logevent(LogContext *logctx, const char *event)
+ {
+     unreachable("Pageant can't create a LogContext, so this can't be called");
+@@ -1366,6 +1499,7 @@
+     shutdown_help();
+     exit(code);
+ }
++#endif
+ 
+ static bool winpgnt_listener_ask_passphrase(
+     PageantListenerClient *plc, PageantClientDialogId *dlgid,
+@@ -1386,7 +1520,11 @@
+ 
+ HINSTANCE hinst;
+ 
++#ifndef MOD_INTEGRATED_AGENT
+ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
++#else
++int WINAPI Agent_WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
++#endif
+ {
+     MSG msg;
+     const char *command = NULL;
+@@ -1399,6 +1537,12 @@
+ 
+     hinst = inst;
+ 
++#ifdef MOD_PERSO
++	IniFileFlag = 0 ;
++	DirectoryBrowseFlag = 0 ;
++	LoadParametersLight() ;
++#endif
++
+     /*
+      * Determine whether we're an NT system (should have security
+      * APIs) or a non-NT system (don't do security).
+@@ -1449,8 +1593,24 @@
+         if ( (fp = fopen(b, "r")) != NULL) {
+             putty_path = dupstr(b);
+             fclose(fp);
++#ifdef MOD_PERSO
++	} else {
++		strcpy(r, "kitty.exe");
++		if ( (fp = fopen(b, "r")) != NULL) {
++			putty_path = dupstr(b);
++			fclose(fp);
++		} else {
++			strcpy(r, "kitty_portable.exe");
++			if ( (fp = fopen(b, "r")) != NULL) {
++				putty_path = dupstr(b);
++				fclose(fp);
++			} else putty_path = NULL;
++		}
++	}
++#else
+         } else
+             putty_path = NULL;
++#endif
+     }
+ 
+     /*
+@@ -1484,6 +1644,11 @@
+             } else if (!strcmp(p, "-restrict-putty-acl") ||
+                        !strcmp(p, "-restrict_putty_acl")) {
+                 restrict_putty_acl = true;
++#ifdef MOD_PERSO
++	} else if (!strcmp(argv[i], "-pass")) {
++		i++;
++		strcpy(pphrase,argv[i]);
++#endif
+             } else if (!strcmp(p, "--no-decrypt") ||
+                        !strcmp(p, "-no-decrypt") ||
+                        !strcmp(p, "--no_decrypt") ||
+@@ -1594,7 +1759,11 @@
+         memset(&wndclass, 0, sizeof(wndclass));
+         wndclass.lpfnWndProc = TrayWndProc;
+         wndclass.hInstance = inst;
++#ifdef MOD_INTEGRATED_AGENT
++	wndclass.hIcon = LoadIcon(inst, MAKEINTRESOURCE(IDI_MAINICON_AGENT));
++#else
+         wndclass.hIcon = LoadIcon(inst, MAKEINTRESOURCE(IDI_MAINICON));
++#endif
+         wndclass.lpszClassName = TRAYCLASSNAME;
+ 
+         RegisterClass(&wndclass);

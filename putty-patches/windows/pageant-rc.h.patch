@@ -1,0 +1,16 @@
+--- putty.orig/windows/pageant-rc.h	2025-11-06 21:33:10.000000000 +0300
++++ putty/windows/pageant-rc.h	2025-11-12 00:46:39.000000000 +0300
+@@ -2,8 +2,13 @@
+  * Constant definitions for the Pageant resource file.
+  */
+ 
++#ifndef MOD_INTEGRATED_AGENT
+ #define IDI_MAINICON 200
+ #define IDI_TRAYICON 201
++#else
++#define IDI_MAINICON_AGENT 900
++#define IDI_TRAYICON 901
++#endif
+ 
+ #define IDD_KEYLIST 211
+ #define IDD_LOAD_PASSPHRASE 210

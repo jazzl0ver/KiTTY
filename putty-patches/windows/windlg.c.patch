@@ -1,0 +1,499 @@
+--- putty.orig/windows/windlg.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/windows/windlg.c	2025-11-12 00:36:22.000000000 +0300
+@@ -50,6 +50,41 @@
+ static char *events_circular[LOGEVENT_CIRCULAR_MAX];
+ static int ninitial = 0, ncircular = 0, circular_first = 0;
+ 
++
++#ifdef MOD_PERSO
++#include <math.h>
++#include <process.h>
++#include "kitty.h"
++#include "kitty_commun.h"
++#include "kitty_registry.h"
++
++extern char BuildVersionTime[256] ;
++
++void CenterDlgInParent(HWND hDlg) ;
++int get_param( const char * val ) ;
++void CheckVersionFromWebSite( HWND hwnd ) ;
++bool SessPathIsInitial( void ) ;
++bool IsThereDefaultSessionFile( void ) ;
++
++#ifndef TIMER_SLIDEBG
++//#define TIMER_SLIDEBG 12343
++#define TIMER_SLIDEBG 8703
++#endif
++
++static char *getevent(int i) ;
++int print_event_log( FILE * fp, int i ) {
++	char * pst = getevent(i) ;
++	if( pst == NULL ) { return 0 ; }
++	fprintf( fp, "%s\n", pst ) ;
++	return 1 ;
++	}
++void do_eventlog( const char * st ) ;
++
++#endif
++#ifdef MOD_PRINTCLIP
++#define PRINT_TO_CLIPBOARD_STRING "Windows clipboard"
++#endif
++
+ #define PRINTER_DISABLED_STRING "None (printing disabled)"
+ 
+ void force_normal(HWND hwnd)
+@@ -205,10 +240,247 @@
+     return 0;
+ }
+ 
++
++
++#if (defined MOD_PERSO) && (!defined FLJ)
++
++//static const char MESSAGE[] = "";
++static const char MESSAGE[] = "                                                                                           KiTTY software is developed by Cyd for 9bis.com, copyright \251 2005-2023, thanks to Leo for bcrypt and mini libraries, thanks to all contributors                                                                                       " ;
++
+ static INT_PTR CALLBACK AboutProc(HWND hwnd, UINT msg,
+                                   WPARAM wParam, LPARAM lParam)
+ {
+     char *str;
++    static HFONT hFontTitle ;
++    static HFONT hFontHover ;
++    static HFONT hFontNormal ;
++    static BOOL hover_email;
++    static BOOL capture_email;
++    static BOOL hover_webpage;
++    static BOOL capture_webpage;
++    static HCURSOR hCursorNormal;
++    static HCURSOR hCursorHover;
++    static int message_timer = 1000 ;
++    static char * mess = NULL ;
++	
++    switch (msg) {
++	case WM_INITDIALOG: {
++		char buffer[1024] ;
++		LOGFONT lf;
++#ifdef FLJ
++		/* Positionnement du ssh handler */
++		CreateSSHHandler() ;
++		/* Creation des association de fichiers .ktx */
++		CreateFileAssoc() ;
++#endif
++		
++		sprintf( buffer, "KiTTY - %s", BuildVersionTime ) ;
++		SetDlgItemText(hwnd,IDA_VERSION,buffer);
++        
++		str = dupprintf("About %s That's all folks !", appname);
++		SetWindowText(hwnd, str);
++		sfree(str);
++        
++		if (hFontTitle == NULL) {
++			if (NULL == (hFontTitle = (HFONT)SendDlgItemMessage(hwnd,IDA_VERSION,WM_GETFONT,0,0)))
++				hFontTitle = GetStockObject(DEFAULT_GUI_FONT);
++			GetObject(hFontTitle,sizeof(LOGFONT),&lf);
++			lf.lfWeight = FW_BOLD;
++			hFontTitle = CreateFontIndirect(&lf);
++		}
++		//  Font setup
++		if (NULL == (hFontHover = (HFONT)SendDlgItemMessage(hwnd,IDC_EMAIL,WM_GETFONT,0,0)))
++			hFontHover = GetStockObject(DEFAULT_GUI_FONT);
++		GetObject(hFontHover,sizeof(LOGFONT),&lf);
++		lf.lfUnderline = TRUE;
++		hFontNormal = CreateFontIndirect(&lf);
++	
++		//  Cursor setup
++		hCursorNormal = LoadCursor( NULL, MAKEINTRESOURCE((DWORD)IDC_ARROW) ) ;
++		if (!(hCursorHover = LoadCursor( NULL, (LPCTSTR)MAKEINTRESOURCE((DWORD)IDC_HAND) )))
++			hCursorHover  = LoadCursor( GetModuleHandle(NULL), MAKEINTRESOURCE(IDC_HOVER) ) ;
++
++		hover_email = FALSE;
++		capture_email = FALSE;
++		hover_webpage = FALSE;
++		capture_webpage = FALSE;
++
++		CenterDlgInParent(hwnd);
++		
++		mess = (char*)MESSAGE ;
++		SetDlgItemText(hwnd,IDC_BAN,mess);
++		if( strlen( mess ) > 0 ) SetTimer(hwnd, message_timer, 100, NULL) ;
++		return 1; 
++		}
++		break ;
++		
++	case WM_TIMER:
++		if ((UINT_PTR)wParam == message_timer) {
++			mess++ ;
++			SetDlgItemText(hwnd,IDC_BAN,mess);
++			if( strlen( mess ) < strlen("                                                                                       ") ) mess = (char*)MESSAGE ;
++			}
++		break ;
++	
++	case WM_NCACTIVATE:
++		if (!(BOOL)wParam) { //  we're not active, clear hover states
++			hover_email = FALSE;
++			capture_email = FALSE;
++			hover_webpage = FALSE;
++			capture_webpage = FALSE;
++			InvalidateRect(GetDlgItem(hwnd,IDC_EMAIL),NULL,FALSE);
++			InvalidateRect(GetDlgItem(hwnd,IDC_WEBPAGE),NULL,FALSE);
++			}
++		return FALSE;
++	
++	case WM_CTLCOLORSTATIC: {
++		DWORD dwId = GetWindowLong((HWND)lParam,GWL_ID);
++		HDC hdc = (HDC)wParam;
++
++		if (dwId == IDA_VERSION) {
++			SetBkMode(hdc,TRANSPARENT);
++			SetTextColor(hdc,GetSysColor(COLOR_BTNTEXT));
++			SelectObject(hdc,hFontTitle);
++			return(LONG)GetSysColorBrush(COLOR_BTNFACE);
++			}
++		if (dwId == IDC_EMAIL || dwId == IDC_WEBPAGE) {
++			SetBkMode(hdc,TRANSPARENT);
++			if (GetSysColorBrush(26))
++				SetTextColor(hdc,GetSysColor(26));
++			else
++				SetTextColor(hdc,RGB(0,0,255));
++			if (dwId == IDC_EMAIL)
++				SelectObject(hdc,hover_email?hFontHover:hFontNormal);
++			else
++				SelectObject(hdc,hover_webpage?hFontHover:hFontNormal);
++			return(LONG)GetSysColorBrush(COLOR_BTNFACE);
++			}
++		}
++		break ;
++	
++	case WM_MOUSEMOVE:  {
++		POINT pt = { LOWORD(lParam), HIWORD(lParam) };
++		HWND hwndHover = ChildWindowFromPoint(hwnd,pt);
++		DWORD dwId = GetWindowLong(hwndHover,GWL_ID);
++
++		if (GetActiveWindow() == hwnd) {
++			if (wParam & MK_LBUTTON && !capture_email && !capture_webpage) {
++				;
++				}
++			else if (hover_email != (dwId == IDC_EMAIL) && !capture_webpage) {
++				hover_email = !hover_email;
++				InvalidateRect(GetDlgItem(hwnd,IDC_EMAIL),NULL,FALSE);
++				}
++			else if (hover_webpage != (dwId == IDC_WEBPAGE) && !capture_email) {
++				hover_webpage = !hover_webpage;
++				InvalidateRect(GetDlgItem(hwnd,IDC_WEBPAGE),NULL,FALSE);
++				}
++			SetCursor((hover_email || hover_webpage)?hCursorHover:hCursorNormal);
++			}
++		}
++		break;
++	
++	case WM_LBUTTONDOWN: {
++		POINT pt = { LOWORD(lParam), HIWORD(lParam) };
++		HWND hwndHover = ChildWindowFromPoint(hwnd,pt);
++		DWORD dwId = GetWindowLong(hwndHover,GWL_ID);
++
++		if (dwId == IDC_EMAIL) {
++			GetCapture();
++			hover_email = TRUE;
++			capture_email = TRUE;
++			InvalidateRect(GetDlgItem(hwnd,IDC_EMAIL),NULL,FALSE);
++			}
++		else if (dwId == IDC_WEBPAGE) {
++			GetCapture();
++			hover_webpage = TRUE;
++			capture_webpage = TRUE;
++			InvalidateRect(GetDlgItem(hwnd,IDC_WEBPAGE),NULL,FALSE);
++			}
++		SetCursor((hover_email || hover_webpage)?hCursorHover:hCursorNormal);
++		}
++		break;
++	
++	case WM_LBUTTONUP: {
++		POINT pt = { LOWORD(lParam), HIWORD(lParam) };
++		HWND hwndHover = ChildWindowFromPoint(hwnd,pt);
++		DWORD dwId = GetWindowLong(hwndHover,GWL_ID);
++
++		if (capture_email || capture_webpage) {
++			ReleaseCapture();
++			if (dwId == IDC_EMAIL && capture_email) {
++				ShellExecute(hwnd,"open","mailto:kitty@9bis.com",NULL,NULL,SW_SHOWNORMAL);
++				}
++			else if (dwId == IDC_WEBPAGE && capture_webpage) {
++				ShellExecute(hwnd,"open","https://www.9bis.net/kitty",NULL,NULL,SW_SHOWNORMAL);
++				}
++			capture_email = FALSE;
++			capture_webpage = FALSE;
++			}
++		SetCursor((hover_email || hover_webpage)?hCursorHover:hCursorNormal);
++		}
++		break;
++      
++      case WM_COMMAND:
++	switch (LOWORD(wParam)) {
++	  case IDOK:
++	  case IDCANCEL:
++		hover_email = FALSE;
++		capture_email = FALSE;
++		hover_webpage = FALSE;
++		capture_webpage = FALSE;
++	    KillTimer(hwnd, message_timer);
++	    EndDialog(hwnd, TRUE);
++	    return 0;
++	  case IDA_LICENCE:
++	    EnableWindow(hwnd, 0);
++	    DialogBox(hinst, MAKEINTRESOURCE(IDD_LICENCEBOX),
++		      hwnd, LicenceProc);
++	    EnableWindow(hwnd, 1);
++	    SetActiveWindow(hwnd);
++	    return 0;
++
++	  case IDA_WEB:
++	    /* Load web browser */
++	    CheckVersionFromWebSite( hwnd ) ;
++/*	  {
++		char buffer[1024]="", vers[1024]="" ;
++		int i ;
++		strcpy( vers, BuildVersionTime ) ;
++		for( i = 0 ; i < strlen( vers ) ; i ++ ) {
++			if( !(((vers[i]>='0')&&(vers[i]<='9'))||(vers[i]=='.')) ) { vers[i] = '\0' ; break ; }
++			}
++		sprintf( buffer, "https://www.9bis.net/kitty/check_update.php?version=%s", vers ) ;
++		ShellExecute(hwnd, "open", buffer, 0, 0, SW_SHOWDEFAULT);
++	  }*/
++	    return 0;
++	  case IDA_DON:
++	    /* Load web browser */
++	  {	char buffer[1024]="";
++		sprintf( buffer, "https://www.9bis.net/kitty/#!pages/donation.md" ) ;
++		ShellExecute(hwnd, "open", buffer, 0, 0, SW_SHOWDEFAULT);
++	  }
++	    return 0;
++	}
++	return 0;
++      case WM_CLOSE:
++	KillTimer(hwnd, message_timer);
++	EndDialog(hwnd, TRUE);
++	return 0;
++    }
++    return 0;
++}
++
++static INT_PTR CALLBACK AboutProcOrig(HWND hwnd, UINT msg,
++                                  WPARAM wParam, LPARAM lParam)
++{
++
++#else
++static INT_PTR CALLBACK AboutProc(HWND hwnd, UINT msg,
++                                  WPARAM wParam, LPARAM lParam)
++{
++#endif
++    char *str;
+ 
+     switch (msg) {
+       case WM_INITDIALOG: {
+@@ -224,6 +496,9 @@
+         SetDlgItemText(hwnd, IDA_TEXT, text);
+         MakeDlgItemBorderless(hwnd, IDA_TEXT);
+         sfree(text);
++#ifdef MOD_PERSO
++	if( get_param("PUTTY") ) SetDlgItemText(hwnd, IDA_TEXT2, "" ) ;
++#endif
+         return 1;
+       }
+       case WM_COMMAND:
+@@ -402,6 +677,36 @@
+ 
+     switch (msg) {
+       case WM_INITDIALOG:
++#ifdef MOD_PERSO
++      {
++	RECT rcClient ;
++	int h ;
++	GetWindowRect(hwnd, &rcClient) ;
++      
++        int NormalSize = 555 ;
++	
++	if( GetConfigBoxWindowHeight() > 0 ) { h = GetConfigBoxWindowHeight() ; }
++	else if( GetConfigBoxHeight() >= 100 ) { h = GetConfigBoxHeight() ; }
++	else {
++		if( GetConfigBoxHeight() <= 7 ) { h = ceil(12*7+354) ; }
++		else if( GetConfigBoxHeight() <= 16 ) { h = NormalSize ; }
++		else {
++			h = NormalSize + 12 * ( GetConfigBoxHeight()-16 ) ;
++			if( h < NormalSize ) h = NormalSize ; 
++			}
++		}
++	if( get_param("INIFILE")==SAVEMODE_DIR ) {
++		h = h - 12 ; // il n'y a pas la liste déroulant des folders en mode portable
++	}
++#ifdef MOD_PROXY
++	if( GetProxySelectionFlag() ) { h = h + 20 ; }
++#endif
++	// Initialise la taille de la ConfigBox (en cas de DPI speciaux)
++	double ScaleY = GetDeviceCaps(GetDC(hwnd),LOGPIXELSY)/96.0 ; // La police standard (100%) vaut 96ppp (pixels per pouce)
++	if( ScaleY!=1.0 ) { h = (int)( h*ScaleY ) ; }
++	MoveWindow( hwnd, rcClient.left, rcClient.top, rcClient.right-rcClient.left, h, TRUE ) ;
++	}
++#endif
+         dp.hwnd = hwnd;
+         create_controls(hwnd, "");     /* Open and Cancel buttons etc */
+         SetWindowText(hwnd, dp.wintitle);
+@@ -426,8 +731,13 @@
+             hw = GetDesktopWindow();
+             if (GetWindowRect(hw, &rs) && GetWindowRect(hwnd, &rd))
+                 MoveWindow(hwnd,
++#ifdef MOD_PERSO
++			   GetConfigBoxLeft()>0 ? GetConfigBoxLeft() : (rs.right + rs.left + rd.left - rd.right) / 2,
++			   GetConfigBoxTop()>0 ? GetConfigBoxTop() : (rs.bottom + rs.top + rd.top - rd.bottom) / 2,
++#else
+                            (rs.right + rs.left + rd.left - rd.right) / 2,
+                            (rs.bottom + rs.top + rd.top - rd.bottom) / 2,
++#endif
+                            rd.right - rd.left, rd.bottom - rd.top, true);
+         }
+ 
+@@ -565,6 +875,10 @@
+          * spurious firing during the above setup procedure.
+          */
+         SetWindowLongPtr(hwnd, GWLP_USERDATA, 1);
++#ifdef MOD_PERSO
++	//ShowWindow(hwnd,SW_HIDE);
++	ShowWindow(hwnd,SW_SHOW);
++#endif
+         return 0;
+       case WM_LBUTTONUP:
+         /*
+@@ -666,7 +980,15 @@
+ void modal_about_box(HWND hwnd)
+ {
+     EnableWindow(hwnd, 0);
++#if (defined MOD_PERSO) && (!defined FLJ)
++	if( GetPuttyFlag() ) {
++		DialogBox(hinst, MAKEINTRESOURCE(IDD_ABOUTBOX), hwnd, AboutProcOrig) ;
++	} else {
++		DialogBox(hinst, MAKEINTRESOURCE(IDD_KITTYABOUT), hwnd, AboutProc) ;
++	}
++#else
+     DialogBox(hinst, MAKEINTRESOURCE(IDD_ABOUTBOX), hwnd, AboutProc);
++#endif
+     EnableWindow(hwnd, 1);
+     SetActiveWindow(hwnd);
+ }
+@@ -696,7 +1018,27 @@
+ bool do_config(Conf *conf)
+ {
+     bool ret;
+-
++#ifdef MOD_PERSO
++	// On cree la session "Default Settings" si elle n'existe pas
++	if( GetDefaultSettingsFlag() ) if( (IniFileFlag==SAVEMODE_REG) || SessPathIsInitial() ) { 
++		char buffer[1024] ;
++		if( !IsThereDefaultSessionFile() ) {
++			Conf *defconf = conf_new() ;
++			load_settings(NULL,defconf);
++			if( !strcmp(FileExtension,"") ) {
++				if( save_settings( "Default Settings", defconf ) != NULL ) { 
++					do_eventlog( "Can not create Default Settings file" ) ; 
++				}	
++			} else {
++				sprintf(buffer,"Default Settings%s", FileExtension);
++				if( save_settings( buffer, defconf ) != NULL ) {
++					do_eventlog("Can not create Default Settings file" ) ; 
++				}
++			}
++			conf_free( defconf ) ;
++		}
++	}
++#endif
+     ctrlbox = ctrl_new_box();
+     setup_config_box(ctrlbox, false, 0, 0);
+     win_setup_config_box(ctrlbox, &dp.hwnd, has_help(), false, 0);
+@@ -720,6 +1062,11 @@
+     winctrl_cleanup(&ctrls_base);
+     dp_cleanup(&dp);
+ 
++#ifdef MOD_PERSO
++	GotoConfigDirectory() ;
++	if( ret==false ) SaveRegistryKey( ) ; // On sort de la config box par ESCAPE ou cancel
++	else _beginthread( routine_SaveRegistryKey, 0, (void*)NULL ) ; // On démarre une session
++#endif
+     return ret;
+ }
+ 
+@@ -756,6 +1103,14 @@
+ 
+     if (!ret)
+         conf_copy_into(conf, backup_conf);
++#if (defined MOD_BACKGROUNDIMAGE) && (!defined FLJ)
++	if( GetBackgroundImageFlag() && (conf_get_int(conf,CONF_bg_slideshow)!=conf_get_int(backup_conf,CONF_bg_slideshow)) ) {
++		KillTimer( hwnd, TIMER_SLIDEBG ) ;
++		if((conf_get_int(conf,CONF_bg_type)!=0)&&(conf_get_int(conf,CONF_bg_slideshow)>0)) 
++			SetTimer(hwnd, TIMER_SLIDEBG, (int)(conf_get_int(conf,CONF_bg_slideshow)*1000), NULL) ;
++		InvalidateRect(hwnd, NULL, TRUE);
++	}
++#endif
+ 
+     conf_free(backup_conf);
+ 
+@@ -817,10 +1172,31 @@
+     SetActiveWindow(logbox);
+ }
+ 
++#if (defined MOD_PERSO) && (!defined FLJ)
++void showabout(HWND hwnd)
++{
++	/*
++	char buffer[1024] ;
++    DialogBox(hinst, MAKEINTRESOURCE(IDD_ABOUTBOX), hwnd, AboutProc);
++	sprintf( buffer, "That's all folks ! version\r\n%s", BuildVersionTime ) ;
++    MessageBox( hwnd, buffer, "Info", MB_OK ) ;
++	*/
++	if( get_param("PUTTY") ) DialogBox(hinst, MAKEINTRESOURCE(IDD_ABOUTBOX), hwnd, AboutProcOrig);
++	else {
++		DialogBox(hinst, MAKEINTRESOURCE(IDD_KITTYABOUT), hwnd, AboutProc);
++		/*if( GetIconeFlag() != -1 ) SetNewIcon( hwnd, conf_get_filename(conf,CONF_iconefile)->path, conf_get_int(conf,CONF_icone), SI_NEXT ) ;
++		if( GetIconeFlag() > 0 ) {
++			time_t ttime = time( NULL ) % GetNumberOfIcons() ;
++			SendMessage( hwnd, WM_SETICON, ICON_BIG, (LPARAM)LoadIcon( hinst, MAKEINTRESOURCE(IDI_MAINICON_0 + ttime ) ) );
++			}*/
++		}
++}
++#else
+ void showabout(HWND hwnd)
+ {
+     DialogBox(hinst, MAKEINTRESOURCE(IDD_ABOUTBOX), hwnd, AboutProc);
+ }
++#endif
+ 
+ struct hostkey_dialog_ctx {
+     const char *const *keywords;
+@@ -917,6 +1293,9 @@
+                 DestroyWindow(item);
+         }
+ 
++#ifdef MOD_PERSO
++	    SaveRegistryKey() ;
++#endif
+         return 1;
+       }
+       case WM_CTLCOLORSTATIC: {
+@@ -1003,9 +1382,20 @@
+         ctx->helpctx = (ret == 2 ? WINHELP_CTX_errors_hostkey_changed :
+                         WINHELP_CTX_errors_hostkey_absent);
+         int dlgid = (ret == 2 ? IDD_HK_WRONG : IDD_HK_ABSENT);
++#ifdef MOD_PERSO
++        int mbret ;
++	if( GetAutoStoreSSHKeyFlag() ) { 
++	    do_eventlog("Auto update host key") ;
++	    mbret=IDC_HK_ACCEPT ; 
++	} else
++	    mbret = DialogBoxParam(
++            hinst, MAKEINTRESOURCE(dlgid), wgs->term_hwnd,
++            HostKeyDialogProc, (LPARAM)ctx);
++#else
+         int mbret = DialogBoxParam(
+             hinst, MAKEINTRESOURCE(dlgid), wgs->term_hwnd,
+             HostKeyDialogProc, (LPARAM)ctx);
++#endif
+         assert(mbret==IDC_HK_ACCEPT || mbret==IDC_HK_ONCE || mbret==IDCANCEL);
+         if (mbret == IDC_HK_ACCEPT) {
+             store_host_key(host, port, keytype, keystr);

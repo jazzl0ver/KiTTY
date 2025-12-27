@@ -1,0 +1,1997 @@
+--- putty.orig/terminal.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/terminal.c	2025-11-13 12:19:54.000000000 +0300
+@@ -13,6 +13,34 @@
+ #include "putty.h"
+ #include "terminal.h"
+ 
++#ifdef MOD_FAR2L
++/* base64 library - needed for far2l extensions support */
++#include <../far2l/cencode.h>
++#include <../far2l/cdecode.h>
++#endif
++#ifdef MOD_PERSO
++#include "charset.h"
++int get_param( const char * val ) ;
++int frontend_is_utf8(void *frontend) ;
++int GetPuttyFlag(void) ;
++int GetHyperlinkFlag(void) ;
++int GetCursorType() ;
++void SetCursorType( const int ct ) ;
++extern HWND MainHwnd ;
++int ManageLocalCmd( HWND hwnd, const char * cmd ) ;
++#endif
++#ifdef MOD_HYPERLINK
++/*
++ * HACK: PuttyTray / Nutty
++ */ 
++#include "urlhack.h"
++void wintw_clip_write(TermWin *tw, int clipboard, wchar_t *data, int *attr,truecolour *truecolour, int len, bool must_deselect);
++#endif
++#ifdef MOD_ZMODEM
++int xyz_ReceiveData(Terminal *term, const u_char *buffer, int len);
++int GetZModemFlag(void) ;
++#endif
++
+ #define VT52_PLUS
+ 
+ #define CL_ANSIMIN      0x0001         /* Codes in all ANSI like terminals. */
+@@ -35,6 +63,19 @@
+ #define TM_VTXXX        (TM_VT220|CL_VT340TEXT|CL_VT510|CL_VT420|CL_VT320)
+ #define TM_SCOANSI      (CL_ANSIMIN|CL_SCOANSI)
+ 
++#ifdef MOD_PERSO
++#define MM_NONE         0x00           /* No tracking */
++#define MM_NORMAL       0x01           /* Normal tracking mode */
++#define MM_BTN_EVENT    0x02           /* Button event mode */
++#define MM_ANY_EVENT    0x03           /* Any event mode */
++
++/** Mouse tracking protocols */
++#define MP_NORMAL       0x00           /* CSI M Cb Cx Cy */
++#define MP_URXVT        0x01           /* CSI Db ; Dx ; Dy M */
++#define MP_SGR          0x02           /* CSI Db ; Dx ; Dy M/m */
++#define MP_XTERM        0x03           /* CSI M Cb WCx WCy */
++#endif
++
+ #define TM_PUTTY        (0xFFFF)
+ 
+ #define UPDATE_DELAY    ((TICKSPERSEC+49)/50)/* ticks to defer window update */
+@@ -812,7 +853,9 @@
+ 
+             int count = hdr + 1;
+             while (count--) {
++#ifndef MOD_PERSO
+                 assert(n < ldata->cols);
++#endif
+                 readliteral(bs, ldata->chars + n, ldata, &state);
+                 n++;
+             }
+@@ -1114,8 +1157,9 @@
+     } else {
+         int altlines = 0;
+ 
++#ifndef MOD_PERSO
+         assert(!screen);
+-
++#endif
+         if (term->erase_to_scrollback &&
+             term->alt_which && term->alt_screen) {
+             altlines = term->alt_sblines;
+@@ -1370,9 +1414,14 @@
+     term->erase_char = term->basic_erase_char;
+     term->alt_which = 0;
+     term_print_finish(term);
++#ifdef MOD_PERSO
++    term->xterm_mouse_mode = MM_NONE;
++    term->xterm_mouse_protocol = MP_NORMAL;
++#else
+     term->xterm_mouse = 0;
+     term->xterm_extended_mouse = false;
+     term->urxvt_extended_mouse = false;
++#endif
+     win_set_raw_mouse_mode(term->win, false);
+     term->win_pointer_shape_pending = true;
+     term->win_pointer_shape_raw = false;
+@@ -1563,6 +1612,9 @@
+     term->no_applic_k = conf_get_bool(term->conf, CONF_no_applic_k);
+     term->no_dbackspace = conf_get_bool(term->conf, CONF_no_dbackspace);
+     term->no_mouse_rep = conf_get_bool(term->conf, CONF_no_mouse_rep);
++#ifdef MOD_PERSO
++    term->no_focus_rep = conf_get_bool(term->conf, CONF_no_focus_rep);
++#endif
+     term->no_remote_charset = conf_get_bool(term->conf, CONF_no_remote_charset);
+     term->no_remote_resize = conf_get_bool(term->conf, CONF_no_remote_resize);
+     term->no_remote_wintitle = conf_get_bool(term->conf, CONF_no_remote_wintitle);
+@@ -1571,7 +1623,12 @@
+     term->utf8linedraw = conf_get_bool(term->conf, CONF_utf8linedraw);
+     term->rect_select = conf_get_bool(term->conf, CONF_rect_select);
+     term->remote_qtitle_action = conf_get_int(term->conf, CONF_remote_qtitle_action);
++#ifdef MOD_PERSO
++    term->enter_sends_crlf = conf_get_int(term->conf, CONF_enter_sends_crlf);
++    term->rxvt_homeend = conf_get_int(term->conf, CONF_rxvt_homeend);
++#else
+     term->rxvt_homeend = conf_get_bool(term->conf, CONF_rxvt_homeend);
++#endif
+     term->scroll_on_disp = conf_get_bool(term->conf, CONF_scroll_on_disp);
+     term->scroll_on_key = conf_get_bool(term->conf, CONF_scroll_on_key);
+     term->xterm_mouse_forbidden = conf_get_bool(term->conf, CONF_no_mouse_rep);
+@@ -1723,7 +1780,11 @@
+         term->sco_acs = term->alt_sco_acs = 0;
+         term->utf = false;
+     }
++#ifdef MOD_PRINTCLIP
++    if (!conf_get_str(term->conf, CONF_printer) || conf_get_int(term->conf, CONF_printclip) ) {
++#else
+     if (!conf_get_str(term->conf, CONF_printer)) {
++#endif
+         term_print_finish(term);
+     }
+     if (palette_changed)
+@@ -1950,6 +2011,12 @@
+      * that need it.
+      */
+     term = snew(Terminal);
++#ifdef MOD_FAR2L
++    /* far2l */
++    term->far2l_ext = 0; // far2l extensions mode is enabled?
++    term->is_apc = 0; // currently processing incoming APC sequence?
++    term->clip_allowed = -1; // remote clipboard access is enabled?
++#endif
+     term->win = win;
+     term->ucsdata = ucsdata;
+     term->conf = conf_copy(myconf);
+@@ -1975,6 +2042,10 @@
+     term->termstate = TOPLEVEL;
+     term->selstate = NO_SELECTION;
+     term->curstype = 0;
++#ifdef MOD_PERSO
++	term->no_focus_rep = true;
++	term->report_focus = false;
++#endif
+ 
+     term_copy_stuff_from_conf(term);
+ 
+@@ -2006,6 +2077,12 @@
+ 
+     term->bidi_cache_size = 0;
+     term->pre_bidi_cache = term->post_bidi_cache = NULL;
++#ifdef MOD_HYPERLINK
++	/*
++	 * HACK: PuttyTray / Nutty
++	 */
++	if( !GetPuttyFlag() && GetHyperlinkFlag() ) term->url_update = TRUE;
++#endif
+ 
+     /* FULL-TERMCHAR */
+     term->basic_erase_char.chr = CSET_ASCII | ' ';
+@@ -2028,6 +2105,10 @@
+     term->last_graphic_char = 0;
+ 
+     term->trusted = true;
++#ifdef MOD_ZMODEM
++    term->xyz_transfering = 0;
++    term->xyz_Internals = NULL;
++#endif
+ 
+     term->bracketed_paste_active = false;
+ 
+@@ -2108,6 +2189,8 @@
+     sfree(term->window_title);
+     sfree(term->icon_title);
+ 
++    if (term->notif_hwnd) DestroyWindow(term->notif_hwnd);
++
+     sfree(term);
+ }
+ 
+@@ -2330,6 +2413,9 @@
+     for (i = count234(screen) - 1; i >= 0; i--) {
+         termline *line = index234(screen, i);
+         int j;
++#ifdef MOD_HYPERLINK
++	assert(term->erase_char.cc_next == 0);
++#endif
+         for (j = 0; j < line->cols; j++)
+             if (!termchars_equal(&line->chars[j], &term->erase_char))
+                 break;
+@@ -2608,6 +2694,9 @@
+                     term->disptop--;
+             }
+             resizeline(term, line, term->cols);
++#ifdef MOD_HYPERLINK
++            assert(term->erase_char.cc_next == 0);
++#endif
+             clear_line(term, line);
+             check_trust_status(term, line);
+             addpos234(term->screen, line, botline);
+@@ -2863,6 +2952,9 @@
+                 else
+                     ldata->lattr = LATTR_NORM;
+             } else {
++#ifdef MOD_HYPERLINK
++                assert(term->erase_char.cc_next == 0);
++#endif
+                 copy_termchar(ldata, start.x, &term->erase_char);
+             }
+             if (incpos(start) && start.y < term->rows) {
+@@ -2949,6 +3041,9 @@
+             move_termchar(ldata,
+                           ldata->chars + term->curs.x + j + n,
+                           ldata->chars + term->curs.x + j);
++#ifdef MOD_HYPERLINK
++	assert(term->erase_char.cc_next == 0);
++#endif
+         while (n--)
+             copy_termchar(ldata, term->curs.x + n, &term->erase_char);
+     }
+@@ -2956,7 +3051,11 @@
+ 
+ static void term_update_raw_mouse_mode(Terminal *term)
+ {
++#ifdef MOD_PERSO
++    bool want_raw = (term->xterm_mouse_mode && !term->xterm_mouse_forbidden);
++#else
+     bool want_raw = (term->xterm_mouse != 0 && !term->xterm_mouse_forbidden);
++#endif
+     win_set_raw_mouse_mode(term->win, want_raw);
+     term->win_pointer_shape_pending = true;
+     term->win_pointer_shape_raw = want_raw;
+@@ -3036,7 +3135,33 @@
+             if (term->scroll_on_disp)
+                 term->disptop = 0;
+             break;
++#ifdef MOD_PERSO
+           case 1000:                   /* xterm mouse 1 (normal) */
++            term->xterm_mouse_mode = state ? MM_NORMAL : MM_NONE;
++            term_update_raw_mouse_mode(term);
++            break;
++          case 1002:                   /* xterm mouse 2 (inc. button drags) */
++            term->xterm_mouse_mode = state ? MM_BTN_EVENT : MM_NONE;
++            term_update_raw_mouse_mode(term);
++            break;
++          case 1003:                   /* xterm any event tracking */
++            term->xterm_mouse_mode = state ? MM_ANY_EVENT : MM_NONE;
++            term_update_raw_mouse_mode(term);
++            break;
++          case 1004:
++            win_set_focus_reporting_mode(term->win, state);
++            break;
++          case 1005:                   /* use XTERM 1005 mouse protocol */
++            term->xterm_mouse_protocol = state ? MP_XTERM : MP_NORMAL;
++            break;
++          case 1006:                   /* use SGR 1006 mouse protocol */
++            term->xterm_mouse_protocol = state ? MP_SGR : MP_NORMAL;
++	    break;
++          case 1015:                   /* use URXVT 1015 mouse protocol */
++            term->xterm_mouse_protocol = state ? MP_URXVT : MP_NORMAL;
++	    break;
++#else
++	  case 1000:		       /* xterm mouse 1 (normal) */
+             term->xterm_mouse = state ? 1 : 0;
+             term_update_raw_mouse_mode(term);
+             break;
+@@ -3050,6 +3175,7 @@
+           case 1015:                   /* urxvt extended mouse */
+             term->urxvt_extended_mouse = state;
+             break;
++#endif
+           case 1047:                   /* alternate screen */
+             compatibility(OTHER);
+             deselect(term);
+@@ -3102,6 +3228,676 @@
+  */
+ static void do_osc(Terminal *term)
+ {
++#ifdef MOD_FAR2L
++    /* far2l extensions support */
++    if (term->is_apc) {
++
++        #ifndef _WINDOWS
++        #define DWORD unsigned int
++        #define WORD unsigned short
++        #endif
++
++        if (strncmp(term->osc_string, "far2l", 5) == 0) {
++
++            // okay, this is far2l terminal extensions APC sequence
++
++            // for more info about far2l terminal extensions please see:
++            // https://github.com/cyd01/KiTTY/issues/74
++            // https://github.com/elfmz/far2l/blob/master/WinPort/FarTTY.h
++
++            if (strncmp(term->osc_string+5, "1", 1) == 0) {
++
++                // extensions mode on
++
++                term->far2l_ext = 1;
++
++                char *reply_buf = dupprintf(
++                        "\x1b_far2lok\x07");
++                ldisc_send(term->ldisc, reply_buf, strlen(reply_buf),
++                           false);
++                sfree(reply_buf);
++
++                // reset clipboard state; todo: do it on session init!
++                term->clip_allowed = -1;
++
++            } else if (strncmp(term->osc_string+5, "0", 1) == 0) {
++
++                // extensions mode off
++
++                term->far2l_ext = 0;
++
++                // reset clipboard state; todo: do it on session init!
++                term->clip_allowed = -1;
++
++            } else if (strncmp(term->osc_string+5, ":", 1) == 0) {
++
++                // processing actual payload
++
++                // base64-decode payload
++                base64_decodestate _d_state;
++                base64_init_decodestate(&_d_state);
++                char* d_out = malloc(term->osc_strlen);
++                int d_count = base64_decode_block(
++                    term->osc_string+6, term->osc_strlen-6, d_out, &_d_state);
++
++                // last byte is id
++                BYTE id = d_out[d_count-1];
++                char* reply = 0;
++                int reply_size = 0;
++
++                if (term->osc_strlen == OSC_STR_MAX) {
++
++                    // it's possibly too large clipboard
++
++                    // we can't deal with it
++                    // until implementing dynamic osc_string allocation
++
++                    #ifdef _WINDOWS
++                    MessageBox(NULL, "Too large clipboard :(", "Error", MB_OK);
++                    #endif
++
++                    // correct request id is lost forever
++                    // so we can not prevent far2l from hanging
++                    // so sad
++
++                    // fixme: good idea is to free all allocated memory here, though
++                    exit(100);
++                }
++
++                DWORD len;
++#ifdef MOD_FAR2L
++		DWORD zero = 0;
++#endif
++
++                // next from the end byte is command
++                switch (d_out[d_count-2]) {
++
++                    case 'f':; // FARTTY_INTERRACT_SET_FKEY_TITLES
++
++                        reply_size = 5;
++                        reply = malloc(reply_size);
++
++#ifndef MOD_FAR2L
++                        // fixme: unimplemented
++                        DWORD zero = 0;
++#endif
++                        memcpy(reply, &zero, sizeof(DWORD));
++
++                        break;
++
++                    case 'n':; // FARTTY_INTERRACT_DESKTOP_NOTIFICATION
++
++                        // zero reply
++                        reply_size = 5;
++                        reply = malloc(reply_size);
++                        memcpy(reply, &zero, sizeof(DWORD));
++
++                        if (term && !term->has_focus) {
++
++                            // todo: remove icon after notification timeout or by mouse click
++
++                            // title length, source, utf8, no zero-terminate, bytes
++                            DWORD len1;
++                            memcpy(&len1, d_out+d_count-6, sizeof(len1));
++
++                            // text length, source, utf8, no zero-terminate, bytes
++                            DWORD len2;
++                            memcpy(&len2, d_out+d_count-6-4-len1, sizeof(len2));
++
++                            // notification may contain file names in non-latin
++                            // or may have localized title
++                            // so we can not assume ascii here and should do
++                            // full utf8->multibyte conversion
++
++                            LPWSTR title_wc = NULL, text_wc = NULL;
++
++                            int titlesz_wc = MultiByteToWideChar(CP_UTF8, 0, (LPCCH)(d_out + len2 + 4), len1, NULL, 0);
++                            if (titlesz_wc) {
++                                title_wc = (LPWSTR)calloc(titlesz_wc + 1, sizeof(wchar_t));
++                                if (title_wc) {
++                                    if (!MultiByteToWideChar(CP_UTF8, 0, (LPCCH)(d_out + len2 + 4), len1, title_wc, titlesz_wc)) {
++                                        DWORD error = GetLastError();
++                                        wchar_t error_msg[256];
++                                        swprintf(error_msg, ARRAYSIZE(error_msg), L"Failed to convert title. Error code: %lu", error);
++                                        MessageBoxW(NULL, error_msg, L"Error", MB_OK);
++                                        if (title_wc) free(title_wc); title_wc = NULL;
++                                        break;
++                                    }
++                                } else {
++                                    DWORD error = GetLastError();
++                                    wchar_t error_msg[256];
++                                    swprintf(error_msg, ARRAYSIZE(error_msg), L"Failed to allocate memory for title. Error code: %lu", error);
++                                    MessageBoxW(NULL, error_msg, L"Error", MB_OK);
++                                    break;
++                                }
++                            } else {
++                                DWORD error = GetLastError();
++                                wchar_t error_msg[256];
++                                swprintf(error_msg, ARRAYSIZE(error_msg), L"Failed to get title size. Error code: %lu", error);
++                                MessageBoxW(NULL, error_msg, L"Error", MB_OK);
++                                break;
++                            }
++
++                            if (title_wc) {
++                                int textsz_wc = MultiByteToWideChar(CP_UTF8, 0, (LPCCH)d_out, len2, NULL, 0);
++                                if (textsz_wc) {
++                                    text_wc = (LPWSTR)calloc(textsz_wc + 1, sizeof(wchar_t));
++                                    if (text_wc) {
++                                        if (!MultiByteToWideChar(CP_UTF8, 0, (LPCCH)d_out, len2, text_wc, textsz_wc)) {
++                                            DWORD error = GetLastError();
++                                            wchar_t error_msg[256];
++                                            swprintf(error_msg, ARRAYSIZE(error_msg), L"Failed to convert text. Error code: %lu", error);
++                                            MessageBoxW(NULL, error_msg, L"Error", MB_OK);
++                                            if (title_wc) free(title_wc); title_wc = NULL;
++                                            if (text_wc) free(text_wc); text_wc = NULL;
++                                            break;
++                                        }
++                                    } else {
++                                        DWORD error = GetLastError();
++                                        wchar_t error_msg[256];
++                                        swprintf(error_msg, ARRAYSIZE(error_msg), L"Failed to allocate memory for text. Error code: %lu", error);
++                                        MessageBoxW(NULL, error_msg, L"Error", MB_OK);
++                                        if (title_wc) free(title_wc); title_wc = NULL;
++                                        break;
++                                    }
++                                } else {
++                                    DWORD error = GetLastError();
++                                    wchar_t error_msg[256];
++                                    swprintf(error_msg, ARRAYSIZE(error_msg), L"Failed to get text size. Error code: %lu", error);
++                                    MessageBoxW(NULL, error_msg, L"Error", MB_OK);
++                                    if (title_wc) free(title_wc); title_wc = NULL;
++                                    break;
++                                }
++                            }
++
++                            if (title_wc && text_wc) {
++
++                                NOTIFYICONDATAW pnid = {0};
++                                pnid.cbSize = sizeof(NOTIFYICONDATAW);
++
++                                pnid.uID = WM_USER + 200;
++                                if (!term->notif_hwnd) {
++                                    term->notif_hwnd = CreateWindowExW(0, L"static", L"", 0, 0, 0, 0, 0, 0, 0, 0, 0);
++                                }
++                                pnid.hWnd = term->notif_hwnd;
++                                Shell_NotifyIconW(NIM_DELETE, &pnid); // Ignore errors from deletion
++
++
++                                pnid.uTimeout = 5000;
++                                pnid.uFlags = NIF_ICON | NIF_INFO;
++                                pnid.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
++
++                                pnid.hIcon = LoadIcon(NULL, IDI_INFORMATION);
++                                if (pnid.hIcon == NULL) {
++                                    DWORD error = GetLastError();
++                                    wchar_t error_msg[256];
++                                    swprintf(error_msg, ARRAYSIZE(error_msg), L"Failed to load icon. Error code: %lu", error);
++                                    MessageBoxW(NULL, error_msg, L"Error", MB_OK);
++                                    if (title_wc) free(title_wc); title_wc = NULL;
++                                    if (text_wc) free(text_wc); text_wc = NULL;
++                                    break;
++                                }
++
++                                wcsncpy_s(pnid.szInfoTitle, ARRAYSIZE(pnid.szInfoTitle), title_wc, _TRUNCATE);
++                                wcsncpy_s(pnid.szInfo, ARRAYSIZE(pnid.szInfo), text_wc, _TRUNCATE);
++
++                                if (!Shell_NotifyIconW(NIM_ADD, &pnid)) {
++                                    DWORD error = GetLastError();
++                                    wchar_t error_msg[256];
++                                    swprintf(error_msg, ARRAYSIZE(error_msg), L"Failed to add notification icon. Error code: %lu", error);
++                                    MessageBoxW(NULL, error_msg, L"Error", MB_OK);
++                                }
++
++                            }
++
++                            if (title_wc) free(title_wc); title_wc = NULL;
++                            if (text_wc) free(text_wc); text_wc = NULL;
++                        }
++
++                        break;
++
++                    case 'w': // FARTTY_INTERRACT_GET_WINDOW_MAXSIZE
++
++                        // get largest console window size
++
++                        reply_size = 5;
++                        reply = malloc(reply_size);
++
++                        // fixme: unimplemented
++                        // here should be short x and short y
++                        DWORD none = 0;
++
++                        memcpy(reply, &none, sizeof(DWORD));
++
++                        break;
++
++                    case 'c': // FARTTY_INTERRACT_CLIPBOARD
++
++                        // clipboard interaction
++                        // next from the end byte is subcommand
++
++                        switch (d_out[d_count-3]) {
++
++                            case 'r':; // FARTTY_INTERRACT_CLIP_REGISTER_FORMAT
++
++                                // register format
++
++                                memcpy(&len, d_out + d_count - 3 - 4, sizeof(DWORD));
++                                d_out[len] = 0; // zero-terminate format name
++
++                                #ifdef _WINDOWS
++                                // far2l sends format name as (utf8?) string,
++                                // which actually containing ascii only
++                                // so we can just call ascii function
++                                uint32_t status = RegisterClipboardFormatA(d_out);
++                                #endif
++
++                                reply_size = 5;
++                                reply = malloc(reply_size);
++
++                                #ifdef _WINDOWS
++                                memcpy(reply, &status, sizeof(uint32_t));
++                                #else
++                                bzero(reply, sizeof(uint32_t));
++                                #endif
++
++                                break;
++
++                            case 'e':; // FARTTY_INTERRACT_CLIP_EMPTY
++
++                                #ifdef _WINDOWS
++                                char ec_status = 0;
++                                if (term->clip_allowed == 1) {
++                                    OpenClipboard(NULL);
++                                    ec_status = EmptyClipboard() ? 1 : 0;
++                                    CloseClipboard();
++                                }
++                                #endif
++
++                                reply_size = 2;
++                                reply = malloc(reply_size);
++
++                                #ifdef _WINDOWS
++                                reply[0] = ec_status;
++                                #else
++                                reply[0] = 0;
++                                #endif
++
++                                break;
++
++                            case 'a':; // FARTTY_INTERRACT_CLIP_ISAVAIL
++
++                                uint32_t a_fmt;
++                                memcpy(&a_fmt, d_out + d_count - 3 - 4, sizeof(uint32_t));
++
++                                #ifdef _WINDOWS
++                                char out = IsClipboardFormatAvailable(a_fmt) ? 1 : 0;
++                                #endif
++
++                                reply_size = 2;
++                                reply = malloc(reply_size);
++
++                                #ifdef _WINDOWS
++                                reply[0] = out;
++                                #else
++                                reply[0] = 0;
++                                #endif
++
++                                break;
++
++                            case 'o':; // FARTTY_INTERRACT_CLIP_OPEN
++
++                                // open
++                                // next from the end 4 bytes is client_id length
++                                memcpy(&len, d_out + d_count - 3 - 4, sizeof(DWORD));
++                                d_out[len] = 0; // all remaining string is client id, make it zero terminated
++
++                                // todo: check/store client id, all that stuff
++
++                                reply_size = 2;
++                                reply = malloc(reply_size);
++
++                                #ifdef _WINDOWS
++                                if (term->clip_allowed == -1) {
++                                    int status = MessageBox(NULL,
++                                        "Allow far2l clipboard sync?", "PyTTY", MB_OKCANCEL);
++                                    if (status == IDOK) {
++                                        term->clip_allowed = 1;
++                                    } else {
++                                        // IDCANCEL
++                                        term->clip_allowed = 0;
++                                    }
++                                }
++
++                                // status is first response byte
++                                if (term->clip_allowed == 1) {
++                                    reply[0] = 1;
++                                } else {
++                                    reply[0] = -1;
++                                }
++                                #else
++                                reply[0] = -1;
++                                #endif
++
++                                break;
++
++                            case 's':; // FARTTY_INTERRACT_CLIP_SETDATA
++
++                                // set data
++
++                                if (term->clip_allowed == 1 && d_count >= 4 + 4 + 3) {
++
++                                    #ifdef _WINDOWS
++
++                                    uint32_t fmt;
++                                    char* buffer = NULL;
++                                    int BufferSize = 0;
++                                    memcpy(&fmt, d_out + d_count - 3 - 4, sizeof(uint32_t));
++
++                                    // id, 'c', 's', 4-byte fmt, next goes 4-byte len
++                                    memcpy(&len, d_out + d_count - 3 - 4 - 4, sizeof(DWORD));
++                                    if (len > d_count - 3 - 4 - 4)
++                                        len = d_count - 3 - 4 - 4;
++
++                                    if (fmt == CF_TEXT) {
++                                        int cnt = MultiByteToWideChar(CP_UTF8, 0, (LPCCH)d_out, len, NULL, 0);
++                                        if (cnt > 0) {
++                                            buffer = calloc(cnt + 1, sizeof(wchar_t));
++                                            MultiByteToWideChar(CP_UTF8, 0, (LPCCH)d_out, len, (PWCHAR)buffer, cnt);
++                                        }
++                                        fmt = CF_UNICODETEXT;
++                                        BufferSize = (wcslen((PWCHAR)buffer) + 1) * sizeof(WCHAR);
++
++                                    } else if (fmt == CF_UNICODETEXT) {
++                                        // very stupid utf32->utf16 'conversion'
++                                        buffer = calloc((len / sizeof(uint32_t)) + 1, sizeof(wchar_t));
++                                        for (int i=0; i < len / sizeof(uint32_t); ++i) {
++                                            memcpy(
++                                                &buffer[i * sizeof(wchar_t)],
++                                                &d_out[i * sizeof(uint32_t)],
++                                                sizeof(wchar_t)
++                                            );
++                                        }
++                                        BufferSize = (wcslen((PWCHAR)buffer) + 1) * sizeof(WCHAR);
++
++                                    } else if (fmt >= 0xC000) {
++                                        // no transcoding - copy it as is
++                                        buffer = malloc(len);
++                                        memcpy(buffer, &d_out[0], len);
++                                        BufferSize = len;
++                                    }
++
++                                    // clipboard stuff itself
++
++                                    HGLOBAL hData;
++                                    void *GData;
++
++                                    bool set_successful = 0;
++
++                                    if (buffer && (hData=GlobalAlloc(GMEM_MOVEABLE,BufferSize))) {
++
++                                        if ((GData=GlobalLock(hData))) {
++
++                                            memcpy(GData,buffer,BufferSize);
++                                            GlobalUnlock(hData);
++
++                                            // some clients don't flush the buffer before setting data,
++                                            // so we'll do that here just in case
++                                            EmptyClipboard();
++
++                                            if (OpenClipboard(NULL)) {
++
++                                                if (!SetClipboardData(fmt, (HANDLE)hData)) {
++                                                    GlobalFree(hData);
++                                                } else {
++                                                    set_successful = 1;
++                                                }
++
++                                                CloseClipboard();
++
++                                            } else {
++                                                GlobalFree(hData);
++                                            }
++
++                                        } else {
++                                            GlobalFree(hData);
++                                        }
++                                    }
++
++                                    free(buffer);
++
++                                    #endif
++
++                                    // prepare reply
++                                    reply_size = 2;
++                                    reply = malloc(reply_size);
++
++                                    // first reply byte is status
++                                    #ifdef _WINDOWS
++                                    reply[0] = set_successful;
++                                    #else
++                                    reply[0] = 0;
++                                    #endif
++
++                                } else {
++
++                                    reply_size = 2;
++                                    reply = malloc(reply_size);
++
++                                    reply[0] = 0;
++                                }
++
++                                break;
++
++                            case 'g':; // FARTTY_INTERRACT_CLIP_GETDATA
++
++                                if (term->clip_allowed == 1) {
++
++                                    #ifdef _WINDOWS
++
++                                    uint32_t gfmt;
++                                    memcpy(&gfmt, d_out + d_count - 3 - 4, sizeof(uint32_t));
++
++                                    // clipboard stuff itself
++
++                                    void *ClipText = NULL;
++                                    int32_t ClipTextSize = 0;
++
++                                    if ((gfmt == CF_TEXT || gfmt == CF_UNICODETEXT || gfmt >= 0xC000) &&
++                                        OpenClipboard(NULL))
++                                    {
++                                        HANDLE hClipData = GetClipboardData((gfmt == CF_TEXT) ? CF_UNICODETEXT : gfmt);
++
++                                        if (hClipData)
++                                        {
++                                            void *pClipData=GlobalLock(hClipData);
++
++                                            if (pClipData)
++                                            {
++                                                size_t n = GlobalSize(hClipData);
++
++                                                if (gfmt == CF_TEXT) {
++
++                                                    n = wcsnlen((wchar_t *)pClipData, n / sizeof(wchar_t));
++                                                    ClipTextSize = WideCharToMultiByte(
++                                                        CP_UTF8,
++                                                        0,
++                                                        (wchar_t *)pClipData,
++                                                        n,
++                                                        NULL,
++                                                        0,
++                                                        NULL,
++                                                        NULL
++                                                    ) + 1;
++
++                                                    if (ClipTextSize >= 0) {
++                                                        ClipText = calloc(ClipTextSize + 1, 1);
++                                                        if (ClipText) {
++                                                            WideCharToMultiByte(
++                                                                CP_UTF8,
++                                                                0,
++                                                                (wchar_t *)pClipData,
++                                                                n,
++                                                                (char *)ClipText,
++                                                                ClipTextSize,
++                                                                NULL,
++                                                                NULL
++                                                            );
++                                                            ClipTextSize = strlen((char *)ClipText) + 1;
++                                                        }
++                                                    }
++
++                                                } else  if (gfmt == CF_UNICODETEXT) {
++                                                    n = wcsnlen((wchar_t *)pClipData, n / sizeof(wchar_t));
++                                                    ClipText = calloc((n + 1), sizeof(uint32_t));
++                                                    if (ClipText) {
++                                                        for (size_t i = 0; i < n; ++i) {
++                                                            ((uint32_t *)ClipText)[i] = ((uint16_t *)pClipData)[i];
++                                                        }
++                                                        ClipTextSize = (n + 1) * sizeof(uint32_t);
++                                                    }
++
++                                                } else {
++                                                    ClipText = malloc(n);
++                                                    if (ClipText) {
++                                                        memcpy(ClipText, pClipData, n);
++                                                        ClipTextSize = n;
++                                                    }
++                                                }
++
++                                                GlobalUnlock(hClipData);
++                                            }
++
++                                        } else {
++                                            // todo: process errors
++                                        }
++                                        CloseClipboard();
++                                    }
++
++
++                                    if (!ClipText || ClipTextSize <= 0) {
++
++                                        // clipboard is empty
++                                        reply_size = 5; // 4 bytes for size and one for id
++                                        reply = calloc(1, reply_size);
++
++                                    } else {
++
++                                        // + length (4 bytes) + id (1 byte)
++                                        reply_size = ClipTextSize + 5;
++                                        reply = calloc(1, reply_size);
++                                        memcpy(reply, ClipText, ClipTextSize);
++
++                                        // set size
++                                        memcpy(reply + ClipTextSize, &ClipTextSize, sizeof(ClipTextSize));
++                                    }
++
++                                    free(ClipText);
++
++                                    #else
++                                    reply_size = 5;
++                                    reply = calloc(1, reply_size);
++                                    #endif
++
++                                } else {
++
++                                    // we should never reach here
++                                    // anyway, mimic empty clipboard
++
++                                    reply_size = 5;
++                                    reply = calloc(1, reply_size);
++                                }
++
++                                break;
++                        }
++#ifdef MOD_FAR2L
++                        break;
++                    case 'p':
++
++                        reply_size = 3; // reserved byte, bits byte, id byte
++                        reply = malloc(reply_size);
++
++                        reply[0] = 0;
++                        reply[1] = 24;
++
++                        break;
++
++                    default:
++
++                        // not implemented
++
++                        reply_size = 5;
++                        reply = malloc(reply_size);
++
++                        memcpy(reply, &zero, sizeof(DWORD));
++#endif
++
++                        break;
++                }
++
++                free(d_out);
++
++                if (reply_size > 0) {
++                    // request is correct and we should send reply
++
++                    // last byte is always id
++                    reply[reply_size-1] = id;
++
++                    // ok, let us try to answer something
++
++                    // base64-encode
++                    // result in null-terminated char* out
++                    base64_encodestate _state;
++                    base64_init_encodestate(&_state);
++
++                    char* out = malloc(reply_size*2);
++                    int count = base64_encode_block((char*)reply, reply_size, out, &_state);
++#ifdef MOD_PERSO
++                    count += base64_encode_blockend(out + count, &_state);
++#else
++                    // finishing '=' characters
++                    char* next_char = out + count;
++                    switch (_state.step)
++                    {
++                        case step_B:
++                            *next_char++ = base64_encode_value(_state.result);
++                            *next_char++ = '=';
++                            *next_char++ = '=';
++                            break;
++                        case step_C:
++                            *next_char++ = base64_encode_value(_state.result);
++                            *next_char++ = '=';
++                            break;
++                        case step_A:
++                            break;
++                    }
++                    count = next_char - out;
++                    out[count] = 0;
++#endif
++
++                    // send escape seq
++
++                    char* str = "\x1b_far2l";
++                    backend_send(term->backend, str, strlen(str));
++
++                    backend_send(term->backend, out, count);
++
++                    char* str2 = "\x07";
++                    backend_send(term->backend, str2, strlen(str2));
++
++                    // don't forget to free memory :)
++                    free(reply);
++                    free(out);
++
++                }
++            }
++        }
++
++        term->osc_strlen = 0;
++        term->is_apc = 0;
++
++    } else
++#endif
+     if (term->osc_w) {
+         while (term->osc_strlen--)
+             term->wordness[(unsigned char)
+@@ -3123,12 +3919,110 @@
+           case 2:
+           case 21:
+             if (!term->no_remote_wintitle) {
++#ifdef MOD_PERSO
++                if( (strlen(term->osc_string)>2) && (term->osc_string[0]=='_') && (term->osc_string[1]=='_') ) {
++                    ManageLocalCmd( MainHwnd, term->osc_string+2 ) ;
++                } else {
+                 sfree(term->window_title);
+                 term->window_title = dupstr(term->osc_string);
+                 term->win_title_pending = true;
+                 term_schedule_update(term);
++                }
++#else
++                sfree(term->window_title);
++                term->window_title = dupstr(term->osc_string);
++                term->win_title_pending = true;
++                term_schedule_update(term);
++#endif
+             }
+             break;
++#ifdef MOD_PERSO
++          case 52:
++          {
++              char *env_check = getenv("OSC52ALLOWED");
++              int status = IDOK; // Default to IDOK
++              
++              if( conf_get_bool(term->conf, CONF_osc52_warn_before_cliboard_sync) && (!env_check || strlen(env_check) == 0)) {
++                  status = MessageBox(NULL,
++                      "Allow OSC52 clipboard sync?", "PyTTY", MB_OKCANCEL);
++              }
++              
++              if (status == IDOK) {
++                  base64_decodestate _d_state;
++                  base64_init_decodestate(&_d_state);
++                  char* d_out = malloc(term->osc_strlen);
++                  
++                  if (!d_out) {
++                      // Failed to allocate memory
++                      break;
++                  }
++
++                  int d_count = base64_decode_block(
++                      term->osc_string+1, term->osc_strlen-1, d_out, &_d_state);
++
++                  uint32_t fmt;
++                  wchar_t* buffer = NULL; // Changed to wchar_t
++
++                  int cnt = MultiByteToWideChar(CP_UTF8, 0, (LPCCH)d_out, d_count, NULL, 0);
++                  if (cnt > 0) {
++                      buffer = calloc(cnt + 1, sizeof(wchar_t));
++                      
++                      if (!buffer) {
++                          // Failed to allocate memory
++                          free(d_out);
++                          break;
++                      }
++                      
++                      MultiByteToWideChar(CP_UTF8, 0, (LPCCH)d_out, d_count, buffer, cnt);
++                  }
++
++                  fmt = CF_UNICODETEXT;
++
++                  if (buffer) {
++                      int BufferSize = (wcslen(buffer) + 1) * sizeof(wchar_t);
++
++                      HGLOBAL hData = GlobalAlloc(GMEM_MOVEABLE, BufferSize);
++                      
++                      if (!hData) {
++                          // Failed to allocate global memory
++                          free(buffer);
++                          free(d_out);
++                          break;
++                      }
++
++                      void *GData = GlobalLock(hData);
++                      
++                      if (!GData) {
++                          // Failed to lock global memory
++                          GlobalFree(hData);
++                          free(buffer);
++                          free(d_out);
++                          break;
++                      }
++
++                      memcpy(GData, buffer, BufferSize);
++                      GlobalUnlock(hData);
++
++                      if (OpenClipboard(NULL)) {
++                          EmptyClipboard();
++                          
++                          if (!SetClipboardData(fmt, (HANDLE)hData)) {
++                              GlobalFree(hData);
++                          }
++                          
++                          CloseClipboard();
++                      } else {
++                          GlobalFree(hData);
++                      }
++                  }
++
++                  free(buffer);
++                  free(d_out);
++              }
++
++              break;
++          }
++#endif
+           case 4:
+             if (term->ldisc && !strcmp(term->osc_string, "?")) {
+                 unsigned index = term->esc_args[1];
+@@ -3149,12 +4043,69 @@
+     }
+ }
+ 
++#ifdef MOD_PRINTCLIP
++/*
++* Windows clipboard support
++* Diomidis Spinellis, June 2003
++*/
++static char *clip_b, *clip_bp;		/* Buffer, pointer to buffer insertion point */
++static size_t clip_bsiz, clip_remsiz;	/* Buffer, size, remaining size */
++static size_t clip_total;		/* Total read */
++
++#define CLIP_CHUNK 16384
++
++static void clipboard_init(void) {
++    if (clip_b)
++        sfree(clip_b);
++    clip_bp = clip_b = smalloc(clip_remsiz = clip_bsiz = CLIP_CHUNK);
++    clip_total = 0;
++}
++
++static void clipboard_data(const void *buff,  int len) {
++    memcpy(clip_bp, buff, len);
++    clip_remsiz -= len;
++    clip_total += len;
++    clip_bp += len;
++    if (clip_remsiz < CLIP_CHUNK) {
++        clip_b = srealloc(clip_b, clip_bsiz *= 2);
++        clip_remsiz = clip_bsiz - clip_total;
++        clip_bp = clip_b + clip_total;
++    }
++}
++
++static void clipboard_copy(void) {
++    HANDLE hglb;
++
++    if (!OpenClipboard(NULL))
++        return; // error("Unable to open the clipboard");
++    if (!EmptyClipboard()) {
++        CloseClipboard(); 
++        return; // error("Unable to empty the clipboard");
++    }
++
++    hglb = GlobalAlloc(GMEM_DDESHARE, clip_total + 1);
++    if (hglb == NULL) { 
++        CloseClipboard(); 
++        return; // error("Unable to allocate clipboard memory");
++    }
++    memcpy(hglb, clip_b, clip_total);
++    ((char *)hglb)[clip_total] = '\0';
++    SetClipboardData(CF_TEXT, hglb); 
++    CloseClipboard(); 
++}
++#endif
++
+ /*
+  * ANSI printing routines.
+  */
+ static void term_print_setup(Terminal *term, char *printer)
+ {
+     bufchain_clear(&term->printer_buf);
++#ifdef MOD_PRINTCLIP
++    if ( conf_get_int(term->conf,CONF_printclip) )
++        clipboard_init();
++    else
++#endif
+     term->print_job = printer_start_job(printer);
+ }
+ static void term_print_flush(Terminal *term)
+@@ -3164,6 +4115,11 @@
+         ptrlen data = bufchain_prefix(&term->printer_buf);
+         if (data.len > size-5)
+             data.len = size-5;
++#ifdef MOD_PRINTCLIP
++    if ( conf_get_int(term->conf,CONF_printclip) )
++        clipboard_data(data.ptr, data.len);
++    else
++#endif
+         printer_job_data(term->print_job, data.ptr, data.len);
+         bufchain_consume(&term->printer_buf, data.len);
+     }
+@@ -3184,10 +4140,20 @@
+             bufchain_consume(&term->printer_buf, size);
+             break;
+         } else {
++#ifdef MOD_PRINTCLIP
++            if ( conf_get_int(term->conf,CONF_printclip) )
++                clipboard_data(&c, 1);
++            else
++#endif
+             printer_job_data(term->print_job, &c, 1);
+             bufchain_consume(&term->printer_buf, 1);
+         }
+     }
++#ifdef MOD_PRINTCLIP
++    if ( conf_get_int(term->conf,CONF_printclip) )
++        clipboard_copy();
++    else
++#endif
+     printer_finish_job(term->print_job);
+     term->print_job = NULL;
+     term->printing = term->only_printing = false;
+@@ -3480,7 +4446,13 @@
+                     /* Linedraw characters are explicitly enabled */
+                     return c | CSET_LINEDRW;
+                 } else {
++#ifdef ASCPORT
++			/* unless we don't */
++			if (!conf_get_bool(term->conf,CONF_acs_in_utf))
++                    return c | CSET_ASCII;
++#else
+                     return c | CSET_ASCII;
++#endif
+                 }
+             } else if ((c & 0xe0) == 0xc0) {
+                 utf8->size = utf8->state = 1;
+@@ -3720,6 +4692,9 @@
+             if (!term->no_dbackspace) {
+                 check_boundary(term, term->curs.x, term->curs.y);
+                 check_boundary(term, term->curs.x+1, term->curs.y);
++#ifdef MOD_HYPERLINK
++			assert(term->erase_char.cc_next == 0);
++#endif
+                 copy_termchar(scrlineptr(term->curs.y),
+                               term->curs.x, &term->erase_char);
+             }
+@@ -3933,7 +4908,19 @@
+                     term->esc_args[0] = ARG_DEFAULT;
+                     term->esc_query = 0;
+                     break;
+-                  case ']':             /* OSC: xterm escape sequences */
++#ifdef MOD_FAR2L
++		case '_': /* far2l: processing APC is almost the same as processing OSC */
++             term->is_apc = 1;
++             //break;
++          //case SEEN_APC:
++             /* todo */
++             // if (!WriteStr2TC(fdout, enable ? "\x1b_far2l1\x1b\\\x1b[5n" : "\x1b_far2l0\x07\x1b[5n"))
++             // if (!WriteStr2TC(fdout, enable ? "\x1b_far2l1\x1b\\\x1b[5n" : "\x1b_far2l0\x07\x1b[5n"))
++             //break;
++          case ']':		/* OSC: xterm escape sequences */
++#else
++		  case ']':		/* OSC: xterm escape sequences */
++#endif
+                     /* Compatibility is nasty here, xterm, linux, decterm yuk! */
+                     compatibility(OTHER);
+                     term->termstate = SEEN_OSC;
+@@ -4145,6 +5132,20 @@
+                     if (term->esc_nargs < ARGS_MAX)
+                         term->esc_args[term->esc_nargs++] = ARG_DEFAULT;
+                     term->termstate = SEEN_CSI;
++#ifdef MOD_PERSO
++		} else if (c == 'q') {
++		    // cursor shape type (DECSCUSR)
++		    int cursor_shape = def(term->esc_args[0], 1);
++		    // set cursor_type from shape (cursor_type: 0=block, 1=underline, 2=beam)
++		    SetCursorType( (cursor_shape - 1) >> 1 );
++		    // set term->blink_cur from shape (odd numbers indicate blinking in DECSCUSR)
++		    if (term->blink_cur != (cursor_shape & 1))
++		    {
++			term->blink_cur = cursor_shape & 1;
++			term_reset_cblink(term);
++		    }
++		    term->termstate = TOPLEVEL;
++#endif
+                 } else if (c < '@') {
+                     if (term->esc_query)
+                         term->esc_query = -1;
+@@ -4335,8 +5336,13 @@
+                         char *printer;
+                         if (term->esc_nargs != 1) break;
+                         if (term->esc_args[0] == 5 &&
++#ifdef MOD_PRINTCLIP
++				((printer = conf_get_str(term->conf,
++							CONF_printer))[0] || conf_get_int(term->conf,CONF_printclip)) ) {
++#else
+                             (printer = conf_get_str(term->conf,
+                                                     CONF_printer))[0]) {
++#endif
+                             term->printing = true;
+                             term->only_printing = !term->esc_query;
+                             term->print_state = 0;
+@@ -4443,7 +5449,13 @@
+                             compatibility(OTHER);
+                             term->curr_attr |= ATTR_DIM;
+                             break;
+-                          case 21:      /* (enable double underline) */
++#ifdef MOD_PERSO
++				  case 3:	/* enable italics */
++				    compatibility(ANSI);
++				    term->curr_attr |= ATTR_ITALIC;
++				    break;
++#endif
++				  case 21:	/* (enable double underline) */
+                             compatibility(OTHER);
+                           case 4:       /* enable underline */
+                             compatibility(VT100AVO);
+@@ -4481,7 +5493,13 @@
+                             compatibility2(OTHER, VT220);
+                             term->curr_attr &= ~(ATTR_BOLD | ATTR_DIM);
+                             break;
+-                          case 24:      /* disable underline */
++#ifdef MOD_PERSO
++				  case 23:	/* disable italics */
++				    compatibility(ANSI);
++				    term->curr_attr &= ~ATTR_ITALIC;
++				    break;
++#endif
++				  case 24:	/* disable underline */
+                             compatibility2(OTHER, VT220);
+                             term->curr_attr &= ~ATTR_UNDER;
+                             break;
+@@ -5123,6 +6141,12 @@
+                     } else {
+                         term->termstate = OSC_STRING;
+                         term->osc_strlen = 0;
++#ifdef MOD_FAR2L
++                        /* far2l */
++                        if (term->is_apc) {
++                            term->osc_string[term->osc_strlen++] = (char)c;
++                        }
++#endif
+                     }
+                 }
+                 break;
+@@ -5750,6 +6774,50 @@
+     wchar_t *ch;
+     size_t chlen;
+     termchar *newline;
++#ifdef MOD_HYPERLINK
++	/*
++	 * HACK: PuttyTray / Nutty
++	 * Hyperlink stuff: Find visible hyperlinks
++	 *
++	 * TODO: We should find out somehow that the stuff on screen has changed since last
++	 *       paint. How to do it?
++	 */
++	int urlhack_underline_always = conf_get_int(term->conf, CONF_url_underline) == URLHACK_UNDERLINE_ALWAYS;
++
++	int urlhack_underline =
++		conf_get_int(term->conf, CONF_url_underline) == URLHACK_UNDERLINE_ALWAYS ||
++		(conf_get_int(term->conf, CONF_url_underline) == URLHACK_UNDERLINE_HOVER && (!conf_get_int(term->conf, CONF_url_ctrl_click) || urlhack_is_ctrl_pressed())) ? 1 : 0;
++
++	int urlhack_is_link = 0, urlhack_hover_current = 0;
++	int urlhack_toggle_x = term->cols, urlhack_toggle_y = term->rows;
++	int urlhack_region_index = 0;
++	text_region urlhack_region;
++
++	if( !GetPuttyFlag() && GetHyperlinkFlag() ) {
++		if (term->url_update) {
++			urlhack_reset();
++			for (i = 0; i < term->rows; i++) {
++				termline *lp = lineptr(term->disptop + i);
++			
++				for (j = 0; j < term->cols; j++) {
++					unsigned long tchar = lp->chars[j].chr;
++					urlhack_putchar(tchar & CHAR_MASK ? (char)(tchar & CHAR_MASK) : ' ');
++					//urlhack_putchar((char)(lp->chars[j].chr & CHAR_MASK));
++				}
++				unlineptr(lp);
++			}
++			urlhack_go_find_me_some_hyperlinks(term->cols);
++		}
++		urlhack_region = urlhack_get_link_region(urlhack_region_index);
++		urlhack_toggle_x = urlhack_region.x0;
++		urlhack_toggle_y = urlhack_region.y0;
++		if (urlhack_underline_always)
++			urlhack_hover_current = 1;
++		else
++			urlhack_hover_current = urlhack_is_in_this_link_region(urlhack_region, urlhack_mouse_old_x, urlhack_mouse_old_y);
++	}
++	/* HACK: PuttyTray / Nutty : END */
++#endif
+ 
+     chlen = 1024;
+     ch = snewn(chlen, wchar_t);
+@@ -5899,6 +6967,49 @@
+             }
+             if (j < term->cols-1 && d[1].chr == UCSWIDE)
+                 tattr |= ATTR_WIDE;
++#ifdef MOD_HYPERLINK
++ 		/*
++ 		 * HACK: PuttyTray / Nutty
++ 		 * Hyperlink stuff: Underline link regions if user has configured us so
++ 		 */
++		if( !GetPuttyFlag() && GetHyperlinkFlag() ) {
++		if (urlhack_underline) {
++			if (j == urlhack_toggle_x && i == urlhack_toggle_y) {
++				urlhack_is_link = urlhack_is_link == 1 ? 0 : 1;
++
++				// Find next bound for the toggle
++				
++				if (urlhack_is_link == 1) {
++					urlhack_toggle_x = urlhack_region.x1;
++					urlhack_toggle_y = urlhack_region.y1;
++
++					if (urlhack_toggle_x == term->cols - 1) {
++						// Handle special case where link ends at the last char of the row
++						urlhack_toggle_y++;
++						urlhack_toggle_x = 0;
++					}
++				}
++				else {
++					urlhack_region = urlhack_get_link_region(++urlhack_region_index);
++
++					if (urlhack_underline_always)
++						urlhack_hover_current = 1;
++					else
++						urlhack_hover_current = urlhack_is_in_this_link_region(urlhack_region, urlhack_mouse_old_x, urlhack_mouse_old_y);
++
++					urlhack_toggle_x = urlhack_region.x0;
++					urlhack_toggle_y = urlhack_region.y0;
++				}
++			}
++			if (urlhack_is_link == 1 && urlhack_hover_current == 1) {	
++				tattr |= ATTR_UNDER;
++			}
++
++			term->url_update = 0;
++		}
++		}
++ 		/* HACK: PuttyTray / Nutty : END */
++#endif
+ 
+             /* Video reversing things */
+             if (term->selstate == DRAGGING || term->selstate == SELECTED) {
+@@ -5910,8 +7021,12 @@
+                                 posPle_left(scrpos, term->selend));
+             } else
+                 selected = false;
++#ifdef MOD_TUTTYCOLOR
++	    tattr = (tattr ^ rv ^ (selected ? ATTR_SELECTED : 0));
++#else
+             tattr = (tattr ^ rv
+                      ^ (selected ? ATTR_REVERSE : 0));
++#endif
+ 
+             /* 'Real' blinking ? */
+             if (term->blink_is_real && (tattr & ATTR_BLINK)) {
+@@ -6202,6 +7317,12 @@
+ void term_scroll(Terminal *term, int rel, int where)
+ {
+     int sbtop = -sblines(term);
++#ifdef MOD_HYPERLINK
++	/*
++	 * HACK: PuttyTray / Nutty
++	 */
++		if( !GetPuttyFlag() && GetHyperlinkFlag() ) term->url_update = TRUE;	
++#endif
+ 
+     term->disptop = (rel < 0 ? 0 : rel > 0 ? sbtop : term->disptop) + where;
+     if (term->disptop < sbtop)
+@@ -6267,8 +7388,14 @@
+     b->bufpos++;
+ }
+ 
++#ifdef MOD_HYPERLINK
++static void clipme(Terminal *term, pos top, pos bottom, bool rect, bool desel,
++	const int *clipboards, int n_clipboards ,
++	void (*output)(TermWin *, int,  wchar_t *, int *, truecolour *, int,  bool))
++#else
+ static void clipme(Terminal *term, pos top, pos bottom, bool rect, bool desel,
+                    const int *clipboards, int n_clipboards)
++#endif
+ {
+     clip_workbuf buf;
+     int old_top_x;
+@@ -6474,7 +7601,11 @@
+     top.x = 0;
+     bottom.y = find_last_nonempty_line(term, screen);
+     bottom.x = term->cols;
++#ifdef MOD_HYPERLINK
++    clipme(term, top, bottom, false, true, clipboards, n_clipboards, wintw_clip_write);
++#else
+     clipme(term, top, bottom, false, true, clipboards, n_clipboards);
++#endif
+ }
+ 
+ static void paste_from_clip_local(void *vterm)
+@@ -6887,7 +8018,11 @@
+ {
+     pos selpoint;
+     termline *ldata;
++#ifdef MOD_PERSO
++    bool raw_mouse = (term->xterm_mouse_mode &&
++#else
+     bool raw_mouse = (term->xterm_mouse &&
++#endif
+                       !term->no_mouse_rep &&
+                       !(term->mouse_override && shift));
+     int default_seltype;
+@@ -6938,7 +8073,11 @@
+     }
+ 
+     selpoint.x = x;
++#ifdef MOD_HYPERLINK
++    if( !GetPuttyFlag() && GetHyperlinkFlag() ) unlineptr(ldata);
++#else
+     unlineptr(ldata);
++#endif
+ 
+     /*
+      * If we're in the middle of a selection operation, we ignore raw
+@@ -6952,8 +8091,14 @@
+         (term->selstate != ABOUT_TO) && (term->selstate != DRAGGING)) {
+         int encstate = 0, r, c;
+         bool wheel;
++#ifdef MOD_PERSO
++        char abuf[64];
++        char m; /* SGR 1006's postfix character ('M' or 'm') */
++        int l = 0;
++#else
+         char abuf[32];
+         int len = 0;
++#endif
+ 
+         if (term->ldisc) {
+ 
+@@ -6978,6 +8123,12 @@
+                 encstate = 0x41;
+                 wheel = true;
+                 break;
++#ifdef MOD_PERSO
++	      case MBT_NOTHING:        /* for any event tracking */
++                encstate = 0x03;
++                wheel = false;
++                break;
++#endif
+               default:
+                 return;
+             }
+@@ -6990,19 +8141,72 @@
+                     return;
+             } else switch (a) {
+               case MA_DRAG:
++#ifdef MOD_HYPERLINK
++	      	if( !GetPuttyFlag() && GetHyperlinkFlag() ) {
++				if (term->xterm_mouse_mode == MM_NORMAL) {// HACK: ADDED FOR hyperlink stuff
++			unlineptr(ldata); 
++			return;
++			}
++		}
++	        else {
++		if (term->xterm_mouse_mode == MM_NORMAL)
++		    return;
++		}
++#else
++#ifdef MOD_PERSO
++		if (term->xterm_mouse_mode == MM_NORMAL)
++#else
+                 if (term->xterm_mouse == 1)
++#endif
+                     return;
++#endif
+                 encstate += 0x20;
+                 break;
++#ifdef MOD_PERSO
++              case MA_MOVE:
++                if (term->xterm_mouse_mode != MM_ANY_EVENT)
++                    return;
++                encstate += 0x20;      /* add motion indicator */
++                break;
++#endif
+               case MA_RELEASE:
+                 /* If multiple extensions are enabled, the xterm 1006 is used, so it's okay to check for only that */
++#ifdef MOD_PERSO
++		if (term->xterm_mouse_protocol != MP_SGR)
++#else
+                 if (!term->xterm_extended_mouse)
++#endif
+                     encstate = 0x03;
+                 term->mouse_is_down = 0;
+                 break;
+               case MA_CLICK:
++#ifdef MOD_HYPERLINK
++	        if( !GetPuttyFlag() && GetHyperlinkFlag() ) {
++#ifdef MOD_PUTTYX
++		if (term->mouse_is_down == braw && braw != MBT_WHEEL_UP && braw != MBT_WHEEL_DOWN) {// HACK: ADDED FOR hyperlink stuff  // MORE HACKING (@unphased: allow sequences of mouse wheel up and mouse wheel down to pass through)
++#else
++		if (term->mouse_is_down == braw) {// HACK: ADDED FOR hyperlink stuff
++#endif
++			unlineptr(ldata); 
++			return;
++			}	      
++		}
++		else {
++#ifdef MOD_PUTTYX
++		if (term->mouse_is_down == braw && braw != MBT_WHEEL_UP && braw != MBT_WHEEL_DOWN) // MORE HACKING (@unphased: allow sequences of mouse wheel up and mouse wheel down to pass through)
++#else
+                 if (term->mouse_is_down == braw)
++#endif
+                     return;
++		}
++#else
++#ifdef MOD_PUTTYX
++		if (term->mouse_is_down == braw && braw != MBT_WHEEL_UP && braw != MBT_WHEEL_DOWN) // MORE HACKING (@unphased: allow sequences of mouse wheel up and mouse wheel down to pass through)
++#else
++		if (term->mouse_is_down == braw)
++#endif
++		    return;
++#endif
+                 term->mouse_is_down = braw;
+                 break;
+               default:
+@@ -7012,6 +8216,59 @@
+                 encstate += 0x04;
+             if (ctrl)
+                 encstate += 0x10;
++
++#ifdef MOD_PERSO
++             switch (term->xterm_mouse_protocol) {
++
++              case MP_NORMAL:
++               /* add safety to avoid sending garbage sequences */
++                if (x < 223 && y < 223) {
++                  encstate += 0x20;
++
++                  r = y + 33;
++                  c = x + 33;
++                  sprintf(abuf, "\033[M%c%c%c", encstate, c, r);
++                  ldisc_send(term->ldisc, abuf, 6, 0);
++                }
++                break;
++             case MP_URXVT:
++                encstate += 0x20;
++                r = y + 1;
++                c = x + 1;
++                sprintf(abuf, "\033[%d;%d;%dM", encstate, c, r);
++                l = strlen(abuf);
++                ldisc_send(term->ldisc, abuf, l, 0);
++                break;
++              case MP_SGR:
++                r = y + 1;
++                c = x + 1;
++                m = a == MA_RELEASE ? 'm': 'M';
++                sprintf(abuf, "\033[<%d;%d;%d%c", encstate, c, r, m);
++                l = strlen(abuf);
++                ldisc_send(term->ldisc, abuf, l, 0);
++                // debug("SGR: %s\n", abuf);  // recompile with -DDEBUG
++                break;
++              case MP_XTERM:
++                /* add safety to avoid sending garbage sequences */
++                if (x < 2015 && y < 2015) {
++                  encstate += 0x20;
++                  wchar_t input[2];
++                  wchar_t *inputp = input;
++                  int inputlen = 2;
++                  input[0] = x + 33;
++                  input[1] = y + 33;
++
++                  l = sprintf(abuf, "\033[M%c", encstate);
++                  l += charset_from_unicode((const wchar_t **)&inputp, &inputlen,
++                                            abuf + l, 4,
++                                            CS_UTF8, NULL, NULL, 0);
++                  ldisc_send(term->ldisc, abuf, l, 0);
++                }
++                break;
++              default: break;          /* placate gcc warning about enum use */
++            }
++        }
++#else
+             r = y + 1;
+             c = x + 1;
+ 
+@@ -7026,6 +8283,13 @@
+             if (len > 0)
+                 ldisc_send(term->ldisc, abuf, len, false);
+         }
++#endif
++
++#ifdef MOD_HYPERLINK
++	if( !GetPuttyFlag() && GetHyperlinkFlag() ) {
++		unlineptr(ldata); // HACK: ADDED FOR hyperlink stuff
++		}
++#endif
+         return;
+     }
+ 
+@@ -7048,6 +8312,60 @@
+         term->seltype = default_seltype;
+         term->selanchor = selpoint;
+         term->selmode = SM_CHAR;
++#ifdef MOD_HYPERLINK
++	/*
++	 * HACK: PuttyTray / Nutty
++	 * Hyperlink stuff: Check whether the click coordinates are inside link
++	 * region, if so -> copy url to temporary buffer and launch it. Delete
++	 * the temporary buffer.
++	 */
++	} else if( !GetPuttyFlag() && GetHyperlinkFlag() && bcooked == MBT_SELECT && a == MA_RELEASE && term->selstate == ABOUT_TO) {
++	deselect(term);
++	term->selstate = NO_SELECTION;
++
++	if ((!conf_get_int(term->conf, CONF_url_ctrl_click) || (conf_get_int(term->conf, CONF_url_ctrl_click) && urlhack_is_ctrl_pressed())) && urlhack_is_in_link_region(x, y)) {
++		int i;
++		char *linkbuf = NULL;
++		text_region region = urlhack_get_link_bounds(x, y);
++
++		if (region.y0 == region.y1) {
++			linkbuf = snewn(region.x1 - region.x0 + 2, char);
++			
++			for (i = region.x0; i < region.x1; i++) {
++				linkbuf[i - region.x0] = (char)(ldata->chars[i].chr);
++			}
++
++			linkbuf[i - region.x0] = '\0';
++		}
++		else {
++			termline *urldata = lineptr(region.y0 + term->disptop);
++			int linklen, /*pos = region.x0,*/ row = region.y0 + term->disptop;
++
++			linklen = (term->cols - region.x0) +
++				((region.y1 - region.y0 - 1) * term->cols) + region.x1 + 1;
++
++			linkbuf = snewn(linklen, char);
++
++			for (i = region.x0; i < linklen + region.x0; i++) {
++				linkbuf[i - region.x0] = (char)(urldata->chars[i % term->cols].chr);
++				
++				// Jump to next line?
++				if (((i + 1) % term->cols) == 0) {
++					row++;
++					urldata = lineptr(row);
++				}
++			}
++
++			linkbuf[linklen - 1] = '\0';
++			unlineptr(urldata);
++		}
++		
++		urlhack_launch_url(!conf_get_int(term->conf, CONF_url_defbrowser) ? conf_get_filename(term->conf, CONF_url_browser)->path : NULL, linkbuf);
++		
++		sfree(linkbuf);
++	}
++	/* HACK: PuttyTray / Nutty : END */
++#endif
+     } else if (bcooked == MBT_SELECT && (a == MA_2CLK || a == MA_3CLK)) {
+         deselect(term);
+         term->selmode = (a == MA_2CLK ? SM_WORD : SM_LINE);
+@@ -7071,8 +8389,21 @@
+              */
+             return;
+         }
++#ifdef MOD_HYPERLINK
++	if( !GetPuttyFlag() && GetHyperlinkFlag() ) {
++	if (term->selstate == ABOUT_TO && poseq(term->selanchor, selpoint)) { // HACK: ADDED FOR HYPERLINK STUFF
++		unlineptr(ldata);
++		return;
++	}
++	}
++	else {
+         if (term->selstate == ABOUT_TO && poseq(term->selanchor, selpoint))
+             return;
++	       }
++#else
++	if (term->selstate == ABOUT_TO && poseq(term->selanchor, selpoint))
++	    return;
++#endif
+         if (bcooked == MBT_EXTEND && a != MA_DRAG &&
+             term->selstate == SELECTED) {
+             if (term->seltype == LEXICOGRAPHIC) {
+@@ -7145,7 +8476,11 @@
+             clipme(term, term->selstart, term->selend,
+                    (term->seltype == RECTANGULAR), false,
+                    term->mouse_select_clipboards,
++#ifdef MOD_HYPERLINK
++                   term->n_mouse_select_clipboards,wintw_clip_write);
++#else
+                    term->n_mouse_select_clipboards);
++#endif
+             term->selstate = SELECTED;
+         } else
+             term->selstate = NO_SELECTION;
+@@ -7168,7 +8503,22 @@
+     term_schedule_update(term);
+ }
+ 
++#ifdef MOD_KEYMAPPING
++int get_xterm_modifier(bool shift, bool ctrl, bool alt)
++{
++    int xterm_modifier = 1;  // no modifier key was pressed
++    if (shift)
++        xterm_modifier += 1;
++    if (alt)
++        xterm_modifier += 2;
++    if (ctrl)
++        xterm_modifier += 4;
++    return xterm_modifier;
++}
++int format_arrow_key(char *buf, Terminal *term, int xkey, int modifier, bool alt)
++#else
+ int format_arrow_key(char *buf, Terminal *term, int xkey, bool ctrl)
++#endif
+ {
+     char *p = buf;
+ 
+@@ -7191,6 +8541,38 @@
+         if (!term->app_keypad_keys)
+             app_flg = 0;
+ #endif
++#ifdef MOD_KEYMAPPING
++	if( !GetPuttyFlag() ) {
++               if (modifier == 3 && alt == 1)
++                       p += sprintf((char *) p, "\x1B[1;8%c", xkey); /*Control+Alt-Shift */
++               else if (modifier == 2 && alt == 1)
++                       p += sprintf((char *) p, "\x1B[1;7%c", xkey); /* Control+Alt */
++               else if (modifier == 3)
++                       p += sprintf((char *) p, "\x1B[1;6%c", xkey); /* Control+Shift*/
++               else if (modifier == 2)
++                       p += sprintf((char *) p, "\x1B[1;5%c", xkey); /* Control */
++               else if (modifier == 1 && alt == 1)
++                       p += sprintf((char *) p, "\x1B[1;4%c", xkey); /* Alt+Shift */
++		else if (alt == 1)
++                       p += sprintf((char *) p, "\x1B[1;3%c", xkey); /* Alt */
++		else if (modifier == 1)
++                       p += sprintf((char *) p, "\x1B[1;2%c", xkey); /* Shift */
++		else if (app_flg)
++                       p += sprintf((char *) p, "\x1BO%c", xkey); /* Application mode*/
++		else
++                       p += sprintf((char *) p, "\x1B[%c", xkey); /* Normal */
++		}
++	else {
++	/* Useful mapping of Ctrl-arrows */
++	if (modifier)
++	    app_flg = !app_flg;
++
++	if (app_flg)
++	    p += sprintf((char *) p, "\x1BO%c", xkey);
++	else
++	    p += sprintf((char *) p, "\x1B[%c", xkey);
++		}
++#else
+         /* Useful mapping of Ctrl-arrows */
+         if (ctrl)
+             app_flg = !app_flg;
+@@ -7199,13 +8581,18 @@
+             p += sprintf(p, "\x1BO%c", xkey);
+         else
+             p += sprintf(p, "\x1B[%c", xkey);
++#endif
+     }
+ 
+     return p - buf;
+ }
+ 
++#ifdef MOD_KEYMAPPING
++int format_function_key(char *buf, Terminal *term, int key_number, int modifier, bool alt)
++#else
+ int format_function_key(char *buf, Terminal *term, int key_number,
+                         bool shift, bool ctrl)
++#endif
+ {
+     char *p = buf;
+ 
+@@ -7217,6 +8604,38 @@
+ 
+     assert(key_number > 0);
+     assert(key_number < lenof(key_number_to_tilde_code));
++#ifdef MOD_KEYMAPPING
++    bool shift = modifier & 1;
++    bool ctrl = modifier & 2;
++    if (term->funky_type == FUNKY_XTERM && !term->vt52_mode)
++    {
++        // XTerm mode
++        char prefix[20];
++        char suffix[20];
++        int xterm_modifier = get_xterm_modifier(shift, ctrl, alt);
++        if (xterm_modifier > 1)
++        {
++            sprintf(prefix, "[1;%d", xterm_modifier);
++            sprintf(suffix, ";%d", xterm_modifier);
++        }
++        else
++        {
++            sprintf(prefix, "O");
++            strcpy(suffix, "");//sprintf(suffix, "");
++        }
++
++        int code = key_number_to_tilde_code[key_number];
++        if (code >= 11 && code <= 14)
++        {
++            p += sprintf(p, "\x1B%s%c", prefix, code + 'P' - 11);
++        }
++        else
++        {
++            p += sprintf(p, "\x1B[%d%s~", code, suffix);
++        }
++        return p - buf;
++    }
++#endif
+ 
+     int index = (shift && key_number <= 10) ? key_number + 10 : key_number;
+     int code = key_number_to_tilde_code[index];
+@@ -7254,7 +8673,11 @@
+     return p - buf;
+ }
+ 
++#ifdef MOD_KEYMAPPING
++int format_small_keypad_key(char *buf, Terminal *term, SmallKeypadKey key, int modifier, bool alt)
++#else
+ int format_small_keypad_key(char *buf, Terminal *term, SmallKeypadKey key)
++#endif
+ {
+     char *p = buf;
+ 
+@@ -7268,6 +8691,43 @@
+       case SKK_PGDN: code = 6; break;
+       default: unreachable("bad small keypad key enum value");
+     }
++#ifdef MOD_KEYMAPPING
++    int home_end_type = conf_get_int(term->conf, CONF_rxvt_homeend);  // standard(0), rxvt, urxvt, xterm(3), bsd1, bsd2
++    bool shift = modifier & 1;
++    bool ctrl = modifier & 2;
++    if (term->funky_type == FUNKY_XTERM && !term->vt52_mode && (home_end_type == 0 || home_end_type == 3))
++    {
++        // XTerm mode
++        char prefix[20];
++        char suffix[20];
++        bool app_flg = (term->app_cursor_keys && !term->no_applic_c);
++        int xterm_modifier = get_xterm_modifier(shift, ctrl, alt);
++        if (xterm_modifier > 1)
++        {
++            sprintf(prefix, "[1;%d", xterm_modifier);
++            sprintf(suffix, ";%d", xterm_modifier);
++        }
++        else
++        {
++            if (!app_flg)
++                sprintf(prefix, "[");
++            else
++                sprintf(prefix, "O");
++            strcpy(suffix, "");//sprintf(suffix, "");
++        }
++
++        if ((xterm_modifier > 1 || app_flg || home_end_type == 3) && (code == 1 || code == 4))
++        {
++            p += sprintf(p, "\x1B%s%c", prefix, code == 1 ? 'H' : 'F');
++        }
++        else
++        {
++            p += sprintf(p, "\x1B[%d%s~", code, suffix);
++        }
++
++        return p - buf;
++    }
++#endif
+ 
+     /* Reorder edit keys to physical order */
+     if (term->funky_type == FUNKY_VT400 && code <= 6)
+@@ -7282,9 +8742,33 @@
+         } else {
+             p += sprintf(p, "\x1B[%c", codes[code-1]);
+         }
++#ifdef MOD_PERSO
++    } else if ((code == 1 || code == 4) && (conf_get_int(term->conf, CONF_rxvt_homeend) == 1) ) {
++#else
+     } else if ((code == 1 || code == 4) && term->rxvt_homeend) {
++#endif
+         p += sprintf(p, code == 1 ? "\x1B[H" : "\x1BOw");
+     } else {
++#ifdef MOD_PERSO
++	if ((code == 1 || code == 4) &&
++	    conf_get_int(term->conf, CONF_rxvt_homeend) == 2) {
++	    // urxvt
++	    p += sprintf((char *) p, code == 1 ? "\x1B[7~" : "\x1B[8~");
++	} else if ((code == 1 || code == 4) &&
++	    conf_get_int(term->conf, CONF_rxvt_homeend) == 3) {
++	    // xterm
++	    p += sprintf((char *) p, code == 1 ? "\x1BOH" : "\x1BOF");
++	} else if ((code == 1 || code == 4) &&
++	    conf_get_int(term->conf, CONF_rxvt_homeend) == 4) {
++	    // FreeBSD1
++	    p += sprintf((char *) p, code == 1 ? "\x1B[H" : "\x1B[H");
++	} else if ((code == 1 || code == 4) &&
++	    conf_get_int(term->conf, CONF_rxvt_homeend) == 5) {
++	    // FreeBSD2
++	    p += sprintf((char *) p, code == 1 ? "\x1BOH" : "\x1B[?1l\x1B>");
++	} else
++#endif
++	    
+         p += sprintf(p, "\x1B[%d~", code);
+     }
+ 
+@@ -7454,9 +8938,24 @@
+ 
+ size_t term_data(Terminal *term, bool is_stderr, const void *data, size_t len)
+ {
++#ifdef MOD_ZMODEM
++	if ( GetZModemFlag() && term->xyz_transfering && !is_stderr)
++		{ return xyz_ReceiveData(term, (const u_char *) data, len) ; }
++	else
++	{
++#endif
+     bufchain_add(&term->inbuf, data, len);
+     term_added_data(term);
+ 
++#ifdef MOD_HYPERLINK
++	/*
++	 * HACK: PuttyTray / Nutty
++	 */
++	if( !GetPuttyFlag() && GetHyperlinkFlag() ) term->url_update = TRUE;
++#endif
++#ifdef MOD_ZMODEM
++    }
++#endif
+     /*
+      * term_out() always completely empties inbuf. Therefore,
+      * there's no reason at all to return anything other than zero
+@@ -7486,7 +8985,20 @@
+ 
+ void term_set_focus(Terminal *term, bool has_focus)
+ {
++#ifdef MOD_PERSO
++    if( term->has_focus != has_focus) {
++    term->has_focus = has_focus;
++
++        if(term->report_focus && term->ldisc) {
++            if (has_focus)
++                ldisc_send(term->ldisc, "\033[I", 3,false);
++            else
++                ldisc_send(term->ldisc, "\033[O", 3,false);
++        }
++    }
++#else
+     term->has_focus = has_focus;
++#endif
+     term_schedule_cblink(term);
+ }
+ 

@@ -1,0 +1,177 @@
+--- putty.orig/pageant.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/pageant.c	2025-11-12 01:06:18.000000000 +0300
+@@ -22,10 +22,18 @@
+  * won't generate true random numbers. So we must scream, panic,
+  * and exit immediately if that should happen.
+  */
++ #ifndef MOD_INTEGRATED_AGENT
++int random_byte(void)
++{
++    modalfatalbox("Internal error: attempt to use random numbers in Pageant");
++    exit(0);
++    return 0;                 /* unreachable, but placate optimiser */
++}
+ void random_read(void *buf, size_t size)
+ {
+     modalfatalbox("Internal error: attempt to use random numbers in Pageant");
+ }
++#endif
+ 
+ static bool pageant_local = false;
+ 
+@@ -317,6 +325,80 @@
+     }
+ }
+ 
++#ifdef MOD_PERSO
++int GetScrumbleKeyFlag(void) ;
++static int * tab_int = NULL ;
++void scrumble_int(void) {
++	int count = pageant_count_ssh2_keys(), s, i, j ;
++	bool test ; 
++	if( count>0 ) {
++		if( GetScrumbleKeyFlag() ) {
++			if( tab_int != NULL ) { free(tab_int) ; tab_int = NULL ; }
++			tab_int = (int*)malloc( count*sizeof(int) ) ;
++			if( count==1 ) { tab_int[0] = 0 ; }
++			else {
++				tab_int[0] = rand() % count ;
++				for( i=1 ; i<count ; i++ ) {
++					do {
++						test = false ;
++						s = rand() % count ;
++						for( j=0 ; j<i ; j++ ) {
++							if( tab_int[j] == s ) { test = true ; }
++						}
++					} while( test ) ;
++					tab_int[i] = s ;
++				}
++			}
++		} else {
++			if( tab_int != NULL ) { free(tab_int) ; tab_int = NULL ; }
++			tab_int = (int*)malloc( count*sizeof(int) ) ;
++			for( i=0 ; i<count ; i++ ) { tab_int[i] = i ; }
++		}
++		
++		/*
++		char b[1024]="",c[256];
++		for( i=0 ;i<count ; i++ ) {
++			sprintf(c,"%d\n",tab_int[i]);
++			strcat( b, c);
++		}
++		MessageBox(NULL,b,"info",MB_OK);
++		*/
++	
++	}
++}
++int get_scrumble_int( int i ) {
++	//return i ;  // Ne marche pas
++	if( (tab_int == NULL) || !GetScrumbleKeyFlag() ) { return i ; }
++	else { return tab_int[i] ; }
++}
++static int confirm_key_usage(char* fingerprint, char* comment) {
++	const char* title = "Confirm SSH Key usage";
++	char* message = NULL;
++	int result = IDYES; // successful result is the default
++	if(comment!=NULL) {
++		if( ( GetAskConfirmationFlag()==1 ) 
++			||
++			( (GetAskConfirmationFlag()==2) && (
++			(NULL != strstr(comment, "needs confirm"))||(NULL != strstr(comment, "need confirm"))||(NULL != strstr(comment, "confirmation"))
++			)
++			) ) {
++			message = dupprintf("Allow authentication with key with fingerprint\n%s\ncomment: %s", fingerprint, comment);
++			result = MessageBox(NULL, message, title, MB_ICONQUESTION | MB_YESNO | MB_SYSTEMMODAL);
++		}
++	}
++	
++	if (result != IDYES) {
++		if(message!=NULL) sfree(message);
++		return 0;
++	} else {
++		message = dupprintf("Allow authentication with key with fingerprint\n%s\ncomment: %s", fingerprint, comment);
++		if( GetShowBalloonOnKeyUsage()==1 ) ShowBalloonTip( trayIcone, "SSH private key usage", message ) ;
++		if(message!=NULL) sfree(message);
++		return 1;
++	}
++}
++#endif
++
+ void pageant_make_keylist1(BinarySink *bs) { list_keys(bs, 1, false); }
+ void pageant_make_keylist2(BinarySink *bs) { list_keys(bs, 2, false); }
+ void pageant_make_keylist_extended(BinarySink *bs) { list_keys(bs, 2, true); }
+@@ -757,6 +839,13 @@
+             fail("key not found");
+             goto challenge1_cleanup;
+         }
++#ifdef MOD_PERSO
++	char *fingerprint;
++		fingerprint = rsa_ssh1_fingerprint(pk->rkey);
++		if (! confirm_key_usage(fingerprint, pk->rkey->comment)) {
++	      goto challenge1_cleanup;
++	    }
++#endif
+         response = rsa_ssh1_decrypt(challenge, pk->rkey);
+ 
+         {
+@@ -822,6 +911,46 @@
+             fail("key not found");
+             goto responded;
+         }
++#ifdef MOD_PERSO
++void debug_log( const char *fmt, ... ) {
++	char filename[4096]="" ;
++	va_list ap;
++	FILE *fp ;
++	strcpy(filename,"kitty.log");
++
++	va_start( ap, fmt ) ;
++	//vfprintf( stdout, fmt, ap ) ; // Ecriture a l'ecran
++	if( ( fp = fopen( filename, "ab" ) ) != NULL ) {
++		vfprintf( fp, fmt, ap ) ; // ecriture dans un fichier
++		fclose( fp ) ;
++	}
++ 
++	va_end( ap ) ;
++}
++
++	char* confirm_fingerprint;
++	confirm_fingerprint = ssh2_fingerprint_blob(keyblob, SSH_FPTYPE_DEFAULT);
++	if( confirm_fingerprint!=NULL ) {
++		if( pk->comment != NULL ) {
++			if (! confirm_key_usage( confirm_fingerprint, pk->comment)) {
++				if( confirm_fingerprint!=NULL ) sfree(confirm_fingerprint);
++				fail("unconfirmed key");
++				pk=NULL;
++				goto responded;
++				//return NULL;
++			}
++		} /*else if( pk->rkey->comment != NULL ) {
++			if (! confirm_key_usage( confirm_fingerprint, pk->rkey->comment)) {
++				if( confirm_fingerprint!=NULL ) sfree(confirm_fingerprint);
++				fail("unconfirmed key");
++				pk=NULL;
++				goto responded;
++				//return NULL;
++			}
++		}*/
++	}
++	if( confirm_fingerprint!=NULL ) sfree(confirm_fingerprint);
++#endif
+ 
+         if (have_flags)
+             pageant_client_log(pc, reqid, "signature flags = 0x%08"PRIx32,
+@@ -1374,8 +1503,13 @@
+ 
+ static PageantKey *pageant_nth_key(int ssh_version, int i)
+ {
++#ifdef MOD_PERSO
++    PageantKey *pk = index234(
++        keytree, find_first_key_for_version(ssh_version) + get_scrumble_int(i));
++#else
+     PageantKey *pk = index234(
+         keytree, find_first_key_for_version(ssh_version) + i);
++#endif
+     if (pk && pk->sort.ssh_version == ssh_version)
+         return pk;
+     else

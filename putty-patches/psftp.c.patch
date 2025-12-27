@@ -1,0 +1,53 @@
+--- putty.orig/psftp.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/psftp.c	2025-11-12 01:08:34.000000000 +0300
+@@ -14,7 +14,17 @@
+ #include "ssh.h"
+ #include "sftp.h"
+ 
++#ifdef MOD_PERSO
++void SetAutoStoreSSHKey( void ) ;
++#if (defined MOD_PERSO) && (!defined FLJ)
++char *appname = "PSFTP";
++#else
+ const char *const appname = "PSFTP";
++#endif
++#ifdef MOD_PORTKNOCKING
++int ManagePortKnocking( char* host, char *portstr ) ;
++#endif
++#endif
+ 
+ /*
+  * Since SFTP is a request-response oriented protocol, it requires
+@@ -34,7 +44,11 @@
+ static char *pwd, *homedir;
+ static LogContext *psftp_logctx = NULL;
+ static Backend *backend;
++#ifdef MOD_PERSO
++Conf *conf;
++#else
+ static Conf *conf;
++#endif
+ static bool sent_eof = false;
+ 
+ /* ------------------------------------------------------------
+@@ -2553,6 +2567,10 @@
+     printf("  -logoverwrite\n");
+     printf("  -logappend\n");
+     printf("            control what happens when a log file already exists\n");
++#ifdef MOD_PERSO
++    printf("  -auto-store-sshkey\n");
++    printf("            store automatically the servers ssh keys\n");
++#endif
+     cleanup_exit(1);
+ }
+ 
+@@ -2868,6 +2886,9 @@
+     if (!userhost && conf_get_str(conf, CONF_host)[0] != '\0') {
+         userhost = dupstr(conf_get_str(conf, CONF_host));
+     }
++#ifdef MOD_PORTKNOCKING
++    ManagePortKnocking(conf_get_str(conf,CONF_host),conf_get_str(conf,CONF_portknockingoptions));
++#endif
+ 
+     /*
+      * If a user@host string has already been provided, connect to

@@ -1,0 +1,150 @@
+--- putty.orig/windows/win_res.rc2	2025-11-06 21:33:10.000000000 +0300
++++ putty/windows/win_res.rc2	2025-11-12 00:50:25.000000000 +0300
+@@ -29,11 +29,22 @@
+     PUSHBUTTON "View &Licence", IDA_LICENCE, 6, 118, 70, 14
+     PUSHBUTTON "Visit &Web Site", IDA_WEB, 140, 118, 70, 14
+     EDITTEXT IDA_TEXT, 10, 6, 250, 110, ES_READONLY | ES_MULTILINE | ES_CENTER, WS_EX_STATICEDGE
++#if (defined MOD_PERSO) && (!defined FLJ)
++	CTEXT "KiTTY (https://www.9bis.net/kitty), by 9bis.com", IDA_TEXT2, 10, 26, 194, 16
++#endif
++#if (defined MOD_PERSO) && (defined FLJ)
++	CTEXT "PuTTY", IDA_TEXT2, 10, 26, 194, 16
++#endif
+ END
+ 
+ /* Accelerators used: aco */
++#if (defined MOD_PERSO) && (!defined FLJ)
++IDD_MAINBOX DIALOG DISCARDABLE 0, 0, 300, 610
++STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU /*| WS_SIZEBOX*/
++#else
+ IDD_MAINBOX DIALOG DISCARDABLE 0, 0, 300, 252
+ STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
++#endif
+ CAPTION "PuTTY Configuration"
+ FONT 8, "MS Shell Dlg"
+ CLASS "PuTTYConfigBox"
+@@ -79,9 +90,15 @@
+ 
+     ICON "", IDC_HK_ICON, 10, 18, 0, 0
+ 
++#ifdef MOD_PERSO
++    PUSHBUTTON "&Cancel", IDCANCEL, 288, 128, 40, 14
++    PUSHBUTTON "&Accept", IDC_HK_ACCEPT, 168, 128, 40, 14
++    PUSHBUTTON "Connect &Once", IDC_HK_ONCE, 216, 128, 64, 14
++#else
+     PUSHBUTTON "Cancel", IDCANCEL, 288, 128, 40, 14
+     PUSHBUTTON "Accept", IDC_HK_ACCEPT, 168, 128, 40, 14
+     PUSHBUTTON "Connect Once", IDC_HK_ONCE, 216, 128, 64, 14
++#endif
+     PUSHBUTTON "More info...", IDC_HK_MOREINFO, 60, 128, 64, 14
+     PUSHBUTTON "Help", IDHELP, 12, 128, 40, 14
+ 
+@@ -110,9 +127,15 @@
+ 
+     ICON "", IDC_HK_ICON, 10, 16, 0, 0
+ 
++#ifdef MOD_PERSO
++    PUSHBUTTON "&Cancel", IDCANCEL, 288, 168, 40, 14
++    PUSHBUTTON "&Accept", IDC_HK_ACCEPT, 168, 168, 40, 14
++    PUSHBUTTON "Connect &Once", IDC_HK_ONCE, 216, 168, 64, 14
++#else
+     PUSHBUTTON "Cancel", IDCANCEL, 288, 168, 40, 14
+     PUSHBUTTON "Accept", IDC_HK_ACCEPT, 168, 168, 40, 14
+     PUSHBUTTON "Connect Once", IDC_HK_ONCE, 216, 168, 64, 14
++#endif
+     PUSHBUTTON "More info...", IDC_HK_MOREINFO, 60, 168, 64, 14
+     PUSHBUTTON "Help", IDHELP, 12, 168, 40, 14
+ 
+@@ -134,4 +157,92 @@
+     DEFPUSHBUTTON "&Close", IDOK, 176, 130, 48, 14
+ END
+ 
++#ifdef MOD_PERSO
++
++#ifndef IDC_STATIC
++#define IDC_STATIC -1
++#endif
++
++117 DIALOG DISCARDABLE  0, 0, 248, 50
++STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
++CAPTION "Text input"
++FONT 8, "MS Sans Serif"
++BEGIN
++    EDITTEXT        IDC_RESULT,7,20,184,14,ES_AUTOHSCROLL
++    /*DEFPUSHBUTTON   "OK",IDOK,141,44,50,14*/
++    DEFPUSHBUTTON   "OK",IDOK,198,20,42,14
++    LTEXT           "Please write your text here", IDC_STATIC,7,7,184,13
++    /*PUSHBUTTON      "Cancel",IDCANCEL,84,44,52,14*/
++END
++
++118 DIALOG DISCARDABLE  0, 0, 248, 100
++STYLE DS_CENTER  | WS_SYSMENU | WS_CAPTION | WS_BORDER | WS_SIZEBOX
++CAPTION "Text input"
++FONT 8, "MS Sans Serif"
++BEGIN
++    EDITTEXT        IDC_RESULT,7,20,232,74,ES_AUTOHSCROLL|ES_AUTOVSCROLL|ES_MULTILINE|ES_WANTRETURN|WS_HSCROLL|WS_VSCROLL
++    /*PUSHBUTTON   "OK",IDB_OK,198,20,42,14*/
++    PUSHBUTTON   "OK",IDB_OK,115,3,42,14
++    PUSHBUTTON   "CANCEL",IDCANCEL,165,3,42,14
++    LTEXT           "Please write your text here\n(SHIFT+RETURN to send)", IDC_STATIC,7,2,90,17
++END
++
++119 DIALOG DISCARDABLE  0, 0, 248, 50
++STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
++CAPTION "Text input"
++FONT 8, "MS Sans Serif"
++BEGIN
++    EDITTEXT        IDC_RESULT,7,20,184,14,ES_AUTOHSCROLL|ES_PASSWORD
++    /*DEFPUSHBUTTON   "OK",IDOK,141,44,50,14*/
++    DEFPUSHBUTTON   "OK",IDOK,198,20,42,14
++    LTEXT           "Please write your password", IDC_STATIC,7,7,184,13
++    /*PUSHBUTTON      "Cancel",IDCANCEL,84,44,52,14*/
++END
++
++120 DIALOG DISCARDABLE  0, 0, 350, 28
++//STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE
++STYLE WS_DLGFRAME | DS_CENTER | WS_POPUP | WS_VISIBLE 
++#ifdef FLJ
++CAPTION "PuTTY"
++#else
++CAPTION "KiTTY"
++#endif
++FONT 8, "MS Sans Serif"
++BEGIN
++    //EDITTEXT        IDC_RESULT, 7, 20, 220, 14, ES_AUTOHSCROLL|ES_READONLY
++    LTEXT	"Empty", IDC_RESULT, 7, 10, 336, 14
++END
++
++//IDD_KITTYABOUT DIALOGEX 0, 0, 240, 70
++IDD_KITTYABOUT DIALOGEX 0, 0, 245, 90
++STYLE DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_SETFONT
++CAPTION "About KiTTY"
++FONT 8, "MS Shell Dlg", 0, 0, 0x0
++BEGIN
++    ICON            IDI_MAINICON_0,IDC_STATIC,7,7,30,20
++    LTEXT           "",IDA_VERSION,45,7,198,8
++    LTEXT           "Copyright \251 2005-2023",IDC_STATIC,45,19,78,8
++    LTEXT           "9bis software - https://www.9bis.net/kitty",
++                    IDC_WEBPAGE,45,31,145,8
++    LTEXT           "Contact:",IDC_STATIC,45,43,46,8
++    LTEXT           "kitty@9bis.com",IDC_EMAIL,77,43,83,8
++    LTEXT           "Message",IDC_BAN,45,55,188,8
++    DEFPUSHBUTTON "OK", IDOK, 189, 69, 50, 14
++    PUSHBUTTON "Licence", IDA_LICENCE, 18, 69, 50, 14
++    PUSHBUTTON "Check &Update", IDA_WEB, 75, 69, 50, 14
++    PUSHBUTTON "&Donate", IDA_DON, 132, 69, 50, 14
++END
++
++#include "../../blocnote/notepad.rc"
++IDI_EDITICON ICON "../../res/edit.ico"
++
++#ifdef MOD_INTEGRATED_KEYGEN
++#include "puttygen.rc"
++#endif
++#ifdef MOD_INTEGRATED_AGENT
++#include "pageant.rc"
++#endif
++
++#endif
++
+ #include "version.rc2"

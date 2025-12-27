@@ -1,0 +1,219 @@
+--- putty.orig/cmdline.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/cmdline.c	2025-11-09 13:11:47.000000000 +0300
+@@ -28,6 +28,101 @@
+  * executed immediately.)
+  */
+ 
++#ifdef MOD_PERSO
++#include "kitty_crypt.h"
++#include "kitty.h"
++int decode64(char *buffer) ;
++void SetAutoStoreSSHKey( void ) ;
++void load_open_settings_forced(char *filename, Conf *conf) ;
++void SetPasswordInConfig( const char * password ) ;
++void SetAutoStoreSSHKeyFlag( const int flag ) ;
++int GetCryptSaltFlag() ;
++extern char CurrentFolder[1024] ;
++// Manage connect string as: user:pass@@@hostname:port/cmd
++void ManageConnectString( Conf *cf, char * hostname ) {
++	int i, j ;
++	char *p, *us, *pw, *hn, *po, *cm ;
++	us = (char*)malloc(strlen(hostname)+1); strcpy(us,"");
++	pw = (char*)malloc(strlen(hostname)+1); strcpy(pw,"");
++	hn = (char*)malloc(strlen(hostname)+1); strcpy(hn,hostname);
++	po = (char*)malloc(strlen(hostname)+1); strcpy(po,"");
++	cm = (char*)malloc(strlen(hostname)+1); strcpy(cm,"");
++	for( i=0 ; i<strlen(hostname) ; i++ ) {
++		if( hostname[i]=='@' ) {
++			if( hostname[i+1]=='@' ) {
++				i++ ;
++			} else {
++				strcpy( us, hostname ) ;
++				us[i] = '\0' ;
++				j = 0 ;
++				do { i++; hn[j]=hostname[i]; j++; } while( hostname[i]!='\0' ) ;
++				break ;
++			}
++		}
++	}
++	if( hn[0]=='[' ) { // IPv6
++		char *q ;
++		if( (q = strstr( hn, "]" )) != NULL ) {
++			q++ ;
++			if( (p = strstr( q, "/"  )) != NULL ) {
++				strcpy( cm, p+1 ) ;
++				p[0] = '\0' ;
++			}
++			if( (p = strstr( q, ":"  )) != NULL ) {
++				strcpy( po, p+1 ) ;
++				p[0] = '\0' ;
++			}
++			q[0] = '\0' ;
++		}
++	} else { // IPv4
++		if( (p = strstr( hn, "/"  )) != NULL ) {
++			strcpy( cm, p+1 ) ;
++			p[0] = '\0' ;
++		}
++		if( (p = strstr( hn, ":"  )) != NULL ) {
++			strcpy( po, p+1 ) ;
++			p[0] = '\0' ;
++		}
++
++	}
++	if( strlen(us)>0 ) {
++		if( (p = strstr( us, ":" )) != NULL ) {
++			strcpy( pw, p+1 ) ;
++			p[0] = '\0' ;
++			while( (p = strstr( pw, "@@" )) != NULL ) { // Manage @ in password ( @ => double @@)
++				do { p[0] = p[1] ; p++ ; } while( p[0] != '\0' ) ;
++			}
++		}
++		if( strlen(pw)>0 ) {
++			SetPasswordInConfig( pw ) ;
++		}
++		sprintf( hostname, "%s@%s", us, hn ) ;
++	} else {
++		strcpy( hostname, hn ) ;
++	}
++	if( strlen(po)>0 ) {
++		conf_set_int( cf, CONF_port, atoi(po) ) ;
++	}
++	if( strlen(cm)>0 ) {
++		if( cm[0] == '#' ) {
++			decryptstring( GetCryptSaltFlag(), (char*)cm+1, MASTER_PASSWORD ) ;
++			conf_set_str( cf, CONF_autocommand, cm+1 ) ;
++		} else {
++			char *s = (char*)malloc( strlen(cm)+1 ) ;
++			strcpy( s, cm ) ;
++			int i = decode64(s) ;
++			s[i] = '\0' ;
++			conf_set_str( cf,CONF_autocommand,s ) ;
++			free(s) ;
++		}
++	}
++	free(cm);free(po);free(hn);free(pw);free(us);
++}
++#endif
++#ifdef MOD_ADB
++int GetADBFlag(void) ;
++#endif
++
+ #define NPRIORITIES 2
+ 
+ struct cmdline_saved_param {
+@@ -249,6 +344,36 @@
+                 } else {
+                     conf_set_int(conf, CONF_port, -1);
+                 }
++#ifdef MOD_PERSO
++	    } else if (!strncmp(p, "ssh:", 4)) {
++			char *pst = (char*)malloc(strlen(p)+1) ; strcpy(pst,p);
++			char *q = (char*)pst ;
++			/*
++			* If the hostname starts with "ssh:",
++			* set the protocol to SSH and process
++			* the string as a SSH URL
++			*/
++			q += 4;
++			if (q[0] == '/' && q[1] == '/')
++			q += 2;
++			//while (*q && *q != ':' && *q != '/') q++ ;
++			conf_set_int( conf, CONF_protocol, PROT_SSH);
++			conf_set_int( conf, CONF_port, 22);
++			ManageConnectString( conf, q ) ;
++
++			conf_set_str( conf, CONF_host, q ) ;
++			seen_hostname_argument = true ;
++			free(pst);
++	    } else if (!strncmp(p, "putty:", 4)) {
++				char * q = (char*)p ;
++				int ret = 0;
++				q += 6;
++				if (q[0] == '/' && q[1] == '/') q += 2;
++				if (q[strlen(q) - 1] == '/') q[strlen(q) - 1] = '\0';
++				p = q;
++				ret = cmdline_process_param("-load", (char*)p, 1, conf);
++				assert(ret == 2);
++#endif
+             } else {
+                 char *user = NULL, *hostname = NULL;
+                 const char *hostname_after_user;
+@@ -323,6 +448,10 @@
+                                    hostname[len-1] == '\t'))
+                     hostname[--len] = '\0';
+                 seen_hostname_argument = true;
++#ifdef MOD_PERSO
++		// Manage connect string user:pass@hostname
++		ManageConnectString( conf, hostname ) ;
++#endif
+                 conf_set_str(conf, CONF_host, hostname);
+ 
+                 if ((cmdline_tooltype & TOOLTYPE_HOST_ARG_CAN_BE_SESSION) &&
+@@ -401,10 +530,63 @@
+         RETURN(2);
+         /* This parameter must be processed immediately rather than being
+          * saved. */
+-        do_defaults(value, conf);
+-        loaded_session = true;
+-        return 2;
++#if MOD_PERSO
++	if( IniFileFlag == SAVEMODE_REG ) {
++	    do_defaults(value, conf);
++	    loaded_session = true;
++	} else {
++	    char *pst = strstr( value, "/" ) ;
++	    if( pst==NULL ) {
++		do_defaults(value, conf);
++		loaded_session = true;
++	    } else {
++		char *name = (char*)malloc( strlen(value)+1 ) ;
++		strcpy(name,value) ;
++	        pst = strstr( name, "/" ) ;
++	        pst[0]='\0';
++	        conf_set_str(conf,CONF_folder,name) ;
++		SetSessPath( name ) ;
++		strcpy( CurrentFolder, name ) ;
++		do_defaults(pst+1, conf);
++		loaded_session = true;
++		free(value) ;
++	    }
++        }
++#else
++	do_defaults(value, conf);
++	loaded_session = true;
++#endif
++	return 2;
++    }
++
++#ifdef MOD_PERSO
++    if (!strcmp(p, "-kload")) {
++	RETURN(2);
++	/* This parameter must be processed immediately rather than being
++	 * saved. */
++	load_open_settings_forced( value, conf ) ;
++	loaded_session = true;
++	//cmdline_session_name = dupstr(value);
++	return 2;
++    }
++    if (!strcmp(p, "-knock")) {
++	RETURN(2);
++	conf_set_str( conf, CONF_portknockingoptions, value ) ;
++    }
++    if ( !strcmp(p, "-auto_store_sshkey") || !strcmp(p, "-auto-store-sshkey") ) {
++	RETURN(1);
++	SetAutoStoreSSHKeyFlag( 1 ) ;
++    }
++#endif
++#ifdef MOD_ADB
++    if (!strcmp(p, "-adb") && GetADBFlag()) {
++        RETURN(1);
++        UNAVAILABLE_IN(TOOLTYPE_FILETRANSFER | TOOLTYPE_NONNETWORK);
++        SAVEABLE(0);
++        //default_protocol = PROT_ADB;
++        conf_set_int(conf, CONF_protocol, PROT_ADB);
+     }
++#endif
+     for (size_t i = 0; backends[i]; i++) {
+         if (p[0] == '-' && !strcmp(p+1, backends[i]->id)) {
+             RETURN(1);

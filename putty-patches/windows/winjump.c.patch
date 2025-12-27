@@ -1,0 +1,14 @@
+--- putty.orig/windows/winjump.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/windows/winjump.c	2025-11-12 00:37:40.000000000 +0300
+@@ -735,7 +735,11 @@
+ 
+     if (p_SetCurrentProcessExplicitAppUserModelID)
+     {
++#ifdef MOD_PERSO
++        if (p_SetCurrentProcessExplicitAppUserModelID(L"9bis.com.KiTTY") == S_OK)
++#else
+         if (p_SetCurrentProcessExplicitAppUserModelID(L"SimonTatham.PuTTY") == S_OK)
++#endif
+         {
+           return true;
+         }

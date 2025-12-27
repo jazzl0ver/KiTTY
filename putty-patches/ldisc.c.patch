@@ -1,0 +1,82 @@
+--- putty.orig/ldisc.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/ldisc.c	2025-11-12 01:04:25.000000000 +0300
+@@ -11,7 +11,21 @@
+ 
+ #include "putty.h"
+ #include "terminal.h"
+-#include "ldisc.h"
++struct Ldisc_tag {
++    Terminal *term;
++    Backend *backend;
++    Seat *seat;
++
++    /*
++     * Values cached out of conf.
++     */
++    bool telnet_keyboard, telnet_newline;
++    int protocol, localecho, localedit;
++
++    char *buf;
++    size_t buflen, bufsiz;
++    bool quotenext;
++};
+ 
+ #define ECHOING (ldisc->localecho == FORCE_ON || \
+                  (ldisc->localecho == AUTO && \
+@@ -20,10 +34,31 @@
+                  (ldisc->localedit == AUTO && \
+                       (backend_ldisc_option_state(ldisc->backend, LD_EDIT))))
+ 
++/* rutty: special entry point for local data (in windows.c) */
++#ifdef MOD_RUTTY
++int GetPuttyFlag(void) ;
++int GetRuttyFlag(void) ;
++
++size_t win_seat_output_local(Seat *seat, bool is_stderr, const void *data, size_t len) ;
++
++static size_t seat_stdout_local(void *frontend, const char *data, size_t len) {
++	return win_seat_output_local(frontend,false,(const void *)data,len);
++}
++void c_write(Ldisc *ldisc, const void *buf, int len)
++{
++	if( !GetPuttyFlag() && (GetRuttyFlag()>0) ) {
++		//from_backend_local(ldisc->frontend, 0, buf, len);
++		seat_stdout_local(ldisc->seat, buf, len);
++	} else {
++		seat_stdout(ldisc->seat, buf, len);
++	}
++}
++#else
+ static void c_write(Ldisc *ldisc, const void *buf, int len)
+ {
+     seat_stdout(ldisc->seat, buf, len);
+ }
++#endif
+ 
+ static int plen(Ldisc *ldisc, unsigned char c)
+ {
+@@ -119,6 +154,12 @@
+     sfree(ldisc);
+ }
+ 
++/* rutty: */
++#ifdef MOD_RUTTY
++#include "script.h"
++extern ScriptData scriptdata;  /* in window.c */
++#endif /* rutty */
++
+ void ldisc_echoedit_update(Ldisc *ldisc)
+ {
+     seat_echoedit_update(ldisc->seat, ECHOING, EDITING);
+@@ -131,6 +172,11 @@
+ 
+     assert(ldisc->term);
+ 
++/* rutty: */
++#ifdef MOD_RUTTY
++    if( !GetPuttyFlag() && (GetRuttyFlag()>0) ) { script_local(&scriptdata, buf,len); }
++#endif /* rutty */
++
+     if (interactive) {
+         /*
+          * Interrupt a paste from the clipboard, if one was in

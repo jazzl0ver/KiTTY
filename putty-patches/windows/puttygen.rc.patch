@@ -1,0 +1,74 @@
+--- putty.orig/windows/puttygen.rc	2025-11-06 21:33:10.000000000 +0300
++++ putty/windows/puttygen.rc	2025-11-12 00:55:37.000000000 +0300
+@@ -4,6 +4,16 @@
+ 
+ #include "rcstuff.h"
+ 
++#ifdef MOD_INTEGRATED_KEYGEN
++#define APPNAME_KEYGEN "PuTTYgen"
++#define APPDESC_KEYGEN "PuTTY SSH key generation utility"
++
++#include "winhelp.rc2"
++#include "puttygen-rc.h"
++
++800 ICON "puttygen.ico"
++#else
++
+ #define APPNAME "PuTTYgen"
+ #define APPDESC "PuTTY SSH key generation utility"
+ 
+@@ -11,6 +21,7 @@
+ #include "puttygen-rc.h"
+ 
+ 200 ICON "puttygen.ico"
++#endif
+ 
+ 201 DIALOG DISCARDABLE 0, 0, 400, 270
+ STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+@@ -19,7 +30,11 @@
+ BEGIN
+ END
+ 
++#ifdef MOD_INTEGRATED_KEYGEN
++810 DIALOG DISCARDABLE 0, 0, 140, 60
++#else
+ 210 DIALOG DISCARDABLE 0, 0, 140, 60
++#endif
+ STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+ CAPTION "PuTTYgen: Enter Passphrase"
+ FONT 8, "MS Shell Dlg"
+@@ -32,7 +47,11 @@
+ END
+ 
+ /* Accelerators used: cl */
++#ifdef MOD_INTEGRATED_KEYGEN
++813 DIALOG DISCARDABLE 140, 40, 270, 136
++#else
+ 213 DIALOG DISCARDABLE 140, 40, 270, 136
++#endif
+ STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+ CAPTION "About PuTTYgen"
+ FONT 8, "MS Shell Dlg"
+@@ -44,7 +63,11 @@
+ END
+ 
+ /* No accelerators used */
++#ifdef MOD_INTEGRATED_KEYGEN
++814 DIALOG DISCARDABLE 50, 50, 326, 239
++#else
+ 214 DIALOG DISCARDABLE 50, 50, 326, 239
++#endif
+ STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+ CAPTION "PuTTY Licence"
+ FONT 8, "MS Shell Dlg"
+@@ -82,8 +105,10 @@
+     PUSHBUTTON "&Cancel", IDCANCEL, 134, 80, 40, 14
+ END
+ 
++#ifndef MOD_INTEGRATED_KEYGEN
+ #include "version.rc2"
+ 
+ #ifndef NO_MANIFESTS
+ 1 RT_MANIFEST "puttygen.mft"
+ #endif /* NO_MANIFESTS */
++#endif

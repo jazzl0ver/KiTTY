@@ -1,0 +1,63 @@
+--- putty.orig/windows/winsftp.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/windows/winsftp.c	2025-11-12 00:56:28.000000000 +0300
+@@ -12,6 +12,48 @@
+ #include "ssh.h"
+ #include "winsecur.h"
+ 
++#ifdef MOD_PERSO
++#include <winerror.h>
++
++// Flag pour le fonctionnement en mode "portable" (gestion par fichiers)
++extern int IniFileFlag ;
++
++// Flag permettant la gestion de l'arborscence (dossier=folder) dans le cas d'un savemode=dir
++extern int DirectoryBrowseFlag ;
++
++#include "../../kitty_crypt.c"
++#include "../../kitty_commun.h"
++
++int get_param( const char * val ) {
++	if( !stricmp( val, "INIFILE" ) ) {return IniFileFlag ; }
++	else if( !stricmp( val, "DIRECTORYBROWSE" ) ) { return DirectoryBrowseFlag ; }
++	return 0 ;
++}
++void SetPasswordInConfig( const char * password ) {
++	int len ;
++	if( password!=NULL ) {
++		len = strlen( password ) ;
++		if( len > 126 ) len = 126 ;
++	}
++}
++void SetUsernameInConfig( const char * username ) {
++	int len ;
++	if( username!=NULL ) {
++		len = strlen( username ) ;
++		if( len > 126 ) len = 126 ;
++	}
++}
++void debug_logevent( const char *fmt, ... ) {
++	va_list ap;
++	char *buf;
++	va_start(ap, fmt);
++	buf = dupvprintf(fmt, ap) ;
++	va_end(ap);
++	printf(buf) ;
++	free(buf);
++}
++#endif
++
+ int filexfer_get_userpass_input(Seat *seat, prompts_t *p, bufchain *input)
+ {
+     int ret;
+@@ -641,6 +683,11 @@
+ int main(int argc, char *argv[])
+ {
+     int ret;
++#ifdef MOD_PERSO
++	IniFileFlag = 0 ;
++	DirectoryBrowseFlag = 0 ;
++	LoadParametersLight() ;
++#endif
+ 
+     dll_hijacking_protection();
+ 

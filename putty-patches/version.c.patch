@@ -1,0 +1,27 @@
+--- putty.orig/version.c	2025-11-06 21:33:10.000000000 +0300
++++ putty/version.c	2025-11-13 15:04:07.000000000 +0300
+@@ -17,8 +17,24 @@
+ 
+ #include "version.h"
+ 
++#ifdef MOD_PERSO
++#include <string.h>
++#include <windows.h>
++const char ver[] = "Custom build" ;
++const char sshver[] = "PuTTY-KiTTY\0                           " ;
++void set_sshver( char * vers ) { 
++	if(strlen(vers)<40 ) {
++		strcpy( sshver, vers ) ; 
++	} else {
++		vers[40]='\0';
++		memcpy( sshver,vers, 40 ) ;
++	}
++}
++#else
+ const char ver[] = TEXTVER;
+ const char sshver[] = SSHVER;
++#endif
++
+ const char commitid[] = SOURCE_COMMIT;
+ 
+ /*

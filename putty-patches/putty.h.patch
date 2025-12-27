@@ -1,0 +1,464 @@
+--- putty.orig/putty.h	2025-11-06 21:33:10.000000000 +0300
++++ putty/putty.h	2025-11-12 01:11:16.000000000 +0300
+@@ -17,6 +17,36 @@
+  */
+ #define MAX_TICK_MINS   (INT_MAX / (60 * TICKSPERSEC))
+ 
++#ifdef MOD_PERSO
++extern int debug_flag ;
++#define ATTR_ITALIC  0x1000000U
++#include <stdint.h>
++void debug_log( const char *fmt, ...) ;
++int switch_private_key_flag( void ) ;
++
++/* Ajout de declaration de DLL manquante dans MinGW*/
++//DLL_DIRECTORY_COOKIE WINAPI AddDllDirectory( PCWSTR NewDirectory );
++BOOL WINAPI __declspec(dllimport) SetDefaultDllDirectories( DWORD DirectoryFlags ) ;
++BOOL WINAPI __declspec(dllimport) CryptProtectMemory( LPVOID pData, DWORD  cbData, DWORD  dwFlags );
++#endif
++#ifdef MOD_PRINTCLIP
++#define PRINT_TO_CLIPBOARD_STRING "Windows clipboard"
++#endif
++#ifdef MOD_HYPERLINK
++/*
++ * HACK: PuttyTray / Nutty
++ * Hyperlink stuff: define
++ */
++#define CHAR_MASK    0x000000FFUL
++extern const char* urlhack_default_regex ;
++extern const char* urlhack_liberal_regex ;
++enum {
++	URLHACK_UNDERLINE_ALWAYS,
++	URLHACK_UNDERLINE_HOVER,
++	URLHACK_UNDERLINE_NEVER
++};
++#endif
++
+ /*
+  * Fingerprints of the current and previous PGP master keys, to
+  * establish a trust path between an executable and other files.
+@@ -76,35 +106,54 @@
+  * terminal.c itself.
+  */
+ 
++#ifdef MOD_TUTTYCOLOR		       /* 4+8 more special TUTTY colors */
++#define CONF_NCOLOURS 34               /* 16 + 18 (6+4+8) special ones */
++#define OSCP_NCOLOURS 34               /* same as CONF, but different order */
++#define OSC4_NCOLOURS 274              /* 256 + the same 18 (6+4+8) special ones */
++#else
+ #define CONF_NCOLOURS 22               /* 16 + 6 special ones */
+ #define OSCP_NCOLOURS 22               /* same as CONF, but different order */
+ #define OSC4_NCOLOURS 262              /* 256 + the same 6 special ones */
++#endif
+ 
+ /* The list macro for the conf colours also gives the textual names
+  * used in the GUI configurer */
++#ifdef MOD_TUTTYCOLOR
+ #define CONF_COLOUR_LIST(X)                     \
+     X(fg, "Default Foreground")                 \
+     X(fg_bold, "Default Bold Foreground")       \
++    X(fg_underline,"Default Underlined Foreground") \
+     X(bg, "Default Background")                 \
+     X(bg_bold, "Default Bold Background")       \
++    X(bg_underline,"Default Underlined Background") \
+     X(cursor_fg, "Cursor Text")                 \
+     X(cursor_bg, "Cursor Colour")               \
++    X(sel_fg,"Selected Text Foreground")        \
++    X(sel_bg,"Selected Text Background")        \
+     X(black, "ANSI Black")                      \
+     X(black_bold, "ANSI Black Bold")            \
++    X(black_underline,"ANSI Black Underlined")  \
+     X(red, "ANSI Red")                          \
+     X(red_bold, "ANSI Red Bold")                \
++    X(red_underline,"ANSI Red Underlined")  \
+     X(green, "ANSI Green")                      \
+     X(green_bold, "ANSI Green Bold")            \
++    X(green_underline,"ANSI Green Underlined")  \
+     X(yellow, "ANSI Yellow")                    \
+     X(yellow_bold, "ANSI Yellow Bold")          \
++    X(yellow_underline,"ANSI Yellow Underlined")  \
+     X(blue, "ANSI Blue")                        \
+     X(blue_bold, "ANSI Blue Bold")              \
++    X(blue_underline,"ANSI Blue Underlined")  \
+     X(magenta, "ANSI Magenta")                  \
+     X(magenta_bold, "ANSI Magenta Bold")        \
++    X(magenta_underline,"ANSI Magenta Underlined")  \
+     X(cyan, "ANSI Cyan")                        \
+     X(cyan_bold, "ANSI Cyan Bold")              \
++    X(cyan_underline,"ANSI Cyan Underlined")  \
+     X(white, "ANSI White")                      \
+     X(white_bold, "ANSI White Bold")            \
++    X(white_underline,"ANSI White Underlined")  \
+     /* end of list */
+ 
+ #define OSCP_COLOUR_LIST(X)                     \
+@@ -147,8 +196,88 @@
+     X(bg_bold)                                  \
+     X(cursor_fg)                                \
+     X(cursor_bg)                                \
++      X(fg_underline)                             \
++      X(bg_underline)                             \
++      X(sel_fg)                                   \
++      X(sel_bg)                                   \
++      X(black_underline)                                    \
++      X(red_underline)                                      \
++      X(green_underline)                                    \
++      X(yellow_underline)                                   \
++      X(blue_underline)                                     \
++      X(magenta_underline)                                  \
++      X(cyan_underline)                                     \
++      X(white_underline)                                    \
++    /* end of list */
++#else
++#define CONF_COLOUR_LIST(X)                     \
++    X(fg, "Default Foreground")                 \
++    X(fg_bold, "Default Bold Foreground")       \
++    X(bg, "Default Background")                 \
++    X(bg_bold, "Default Bold Background")       \
++    X(cursor_fg, "Cursor Text")                 \
++    X(cursor_bg, "Cursor Colour")               \
++    X(black, "ANSI Black")                      \
++    X(black_bold, "ANSI Black Bold")            \
++    X(red, "ANSI Red")                          \
++    X(red_bold, "ANSI Red Bold")                \
++    X(green, "ANSI Green")                      \
++    X(green_bold, "ANSI Green Bold")            \
++    X(yellow, "ANSI Yellow")                    \
++    X(yellow_bold, "ANSI Yellow Bold")          \
++    X(blue, "ANSI Blue")                        \
++    X(blue_bold, "ANSI Blue Bold")              \
++    X(magenta, "ANSI Magenta")                  \
++    X(magenta_bold, "ANSI Magenta Bold")        \
++    X(cyan, "ANSI Cyan")                        \
++    X(cyan_bold, "ANSI Cyan Bold")              \
++    X(white, "ANSI White")                      \
++    X(white_bold, "ANSI White Bold")            \
+     /* end of list */
+ 
++#define OSCP_COLOUR_LIST(X)                     \
++    X(black)                                    \
++    X(red)                                      \
++    X(green)                                    \
++    X(yellow)                                   \
++    X(blue)                                     \
++    X(magenta)                                  \
++    X(cyan)                                     \
++    X(white)                                    \
++    X(black_bold)                               \
++    X(red_bold)                                 \
++    X(green_bold)                               \
++    X(yellow_bold)                              \
++    X(blue_bold)                                \
++    X(magenta_bold)                             \
++    X(cyan_bold)                                \
++    X(white_bold)                               \
++    /*
++     * In the OSC 4 indexing, this is where the extra 240 colours go.
++     * They consist of:
++     *
++     *  - 216 colours forming a 6x6x6 cube, with R the most
++     *    significant colour and G the least. In other words, these
++     *    occupy the space of indices 16 <= i < 232, with each
++     *    individual colour found as i = 16 + 36*r + 6*g + b, for all
++     *    0 <= r,g,b <= 5.
++     *
++     *  - The remaining indices, 232 <= i < 256, consist of a uniform
++     *    series of grey shades running between black and white (but
++     *    not including either, since actual black and white are
++     *    already provided in the previous colour cube).
++     *
++     * After that, we have the remaining 6 special colours:
++     */                                         \
++    X(fg)                                       \
++    X(fg_bold)                                  \
++    X(bg)                                       \
++    X(bg_bold)                                  \
++    X(cursor_fg)                                \
++    X(cursor_bg)                                \
++    /* end of list */
++#endif
++
+ /* Enumerations of the colour lists. These are available everywhere in
+  * the code. The OSC P encoding shouldn't be used outside terminal.c,
+  * but the easiest way to define the OSC 4 enum is to have the OSC P
+@@ -255,6 +384,10 @@
+ #define ATTR_FGSHIFT 0
+ #define ATTR_BGSHIFT 9
+ 
++#ifdef MOD_TUTTY
++#define ATTR_SELECTED 0x02000000U
++#endif
++
+ #define ATTR_DEFFG   (OSC4_COLOUR_fg << ATTR_FGSHIFT)
+ #define ATTR_DEFBG   (OSC4_COLOUR_bg << ATTR_BGSHIFT)
+ #define ATTR_DEFAULT (ATTR_DEFFG | ATTR_DEFBG)
+@@ -368,7 +501,11 @@
+ } Mouse_Button;
+ 
+ typedef enum {
++#ifdef MOD_PERSO
++    MA_NOTHING, MA_CLICK, MA_2CLK, MA_3CLK, MA_DRAG, MA_MOVE, MA_RELEASE
++#else
+     MA_NOTHING, MA_CLICK, MA_2CLK, MA_3CLK, MA_DRAG, MA_RELEASE
++#endif
+ } Mouse_Action;
+ 
+ /* Keyboard modifiers -- keys the user is actually holding down */
+@@ -499,12 +636,16 @@
+ enum {
+     /* Protocol back ends. (CONF_protocol) */
+     PROT_RAW, PROT_TELNET, PROT_RLOGIN, PROT_SSH, PROT_SSHCONN,
++#ifdef MOD_ADB
++    PROT_ADB,
++#endif
+     /* PROT_SERIAL is supported on a subset of platforms, but it doesn't
+      * hurt to define it globally. */
+     PROT_SERIAL,
+     /* PROT_SUPDUP is the historical RFC 734 protocol. */
+     PROT_SUPDUP,
+     PROTOCOL_LIMIT, /* upper bound on number of protocols */
++
+ };
+ 
+ enum {
+@@ -530,6 +671,12 @@
+     FUNKY_VT400,
+     FUNKY_VT100P,
+     FUNKY_SCO
++#ifdef MOD_TUTTY
++    ,
++    FUNKY_ATT513,
++    FUNKY_ATT4410,
++    FUNKY_SUNXTERM
++#endif
+ };
+ 
+ enum {
+@@ -725,7 +872,11 @@
+  * Name of this particular application, for use in the config box
+  * and other pieces of text.
+  */
++#if (defined MOD_PERSO) && (!defined FLJ)
++extern char *appname;
++#else
+ extern const char *const appname;
++#endif
+ 
+ /*
+  * Mechanism for getting text strings such as usernames and passwords
+@@ -872,6 +1023,10 @@
+      */
+     size_t (*output)(Seat *seat, bool is_stderr, const void *data, size_t len);
+ 
++#ifdef MOD_RUTTY
++/* rutty */
++    size_t (*output_local)(Seat *seat, bool is_stderr, const void *data, size_t len);
++#endif
+     /*
+      * Called when the back end wants to indicate that EOF has arrived
+      * on the server-to-client stream. Returns false to indicate that
+@@ -1086,6 +1241,13 @@
+ static inline size_t seat_output(
+     Seat *seat, bool err, const void *data, size_t len)
+ { return seat->vt->output(seat, err, data, len); }
++
++#ifdef MOD_RUTTY
++/* rutty */
++static inline size_t seat_output_local(Seat *seat, bool err, const void *data, size_t len)
++{ return seat->vt->output_local(seat, err, data, len); }
++#endif
++
+ static inline bool seat_eof(Seat *seat)
+ { return seat->vt->eof(seat); }
+ static inline int seat_get_userpass_input(
+@@ -1265,6 +1427,9 @@
+      * and triple-clicks). set_raw_mouse_mode_pointer instructs the front end
+      * to change the mouse pointer shape to *indicate* raw mouse mode. */
+     void (*set_raw_mouse_mode)(TermWin *, bool enable);
++#ifdef MOD_PERSO
++    void (*set_focus_reporting_mode)(TermWin *, bool enable);
++#endif
+     void (*set_raw_mouse_mode_pointer)(TermWin *, bool enable);
+ 
+     void (*set_scrollbar)(TermWin *, int total, int start, int page);
+@@ -1329,6 +1494,10 @@
+ { win->vt->set_cursor_pos(win, x, y); }
+ static inline void win_set_raw_mouse_mode(TermWin *win, bool enable)
+ { win->vt->set_raw_mouse_mode(win, enable); }
++#ifdef MOD_PERSO
++static inline void win_set_focus_reporting_mode(TermWin *win, bool enable)
++{ win->vt->set_focus_reporting_mode(win, enable); }
++#endif
+ static inline void win_set_raw_mouse_mode_pointer(TermWin *win, bool enable)
+ { win->vt->set_raw_mouse_mode_pointer(win, enable); }
+ static inline void win_set_scrollbar(TermWin *win, int t, int s, int p)
+@@ -1467,7 +1636,12 @@
+     X(BOOL, NONE, supdup_scroll) \
+     /* Keyboard options */ \
+     X(BOOL, NONE, bksp_is_delete) \
+-    X(BOOL, NONE, rxvt_homeend) \
++/* #ifdef MOD_PERSO */ \
++    X(INT, NONE, enter_sends_crlf) \
++    X(INT, NONE, rxvt_homeend) \
++/* #else */ \
++/*    X(BOOL, NONE, rxvt_homeend) */\
++/* #endif */ \
+     X(INT, NONE, funky_type) /* FUNKY_XTERM, FUNKY_LINUX, ... */ \
+     X(BOOL, NONE, no_applic_c) /* totally disable app cursor keys */ \
+     X(BOOL, NONE, no_applic_k) /* totally disable app keypad */ \
+@@ -1627,6 +1801,120 @@
+     X(INT, NONE, shadowboldoffset) /* in pixels */ \
+     X(BOOL, NONE, crhaslf) \
+     X(STR, NONE, winclass) \
++/* #ifdef MOD_PERSO */ \
++	X(STR, NONE, host_alt) \
++	X(INT, NONE, bcdelay) \
++	X(INT, NONE, initdelay) \
++	X(INT, NONE, transparencynumber) \
++	X(INT, NONE, sendtotray) \
++	X(INT, NONE, maximize) \
++	X(INT, NONE, fullscreen) \
++	X(BOOL, NONE, saveonexit) \
++	X(INT, NONE, icone) \
++	X(FILENAME, NONE, iconefile) \
++	X(INT, NONE, winscpprot) \
++	X(STR, NONE, sftpconnect) \
++	X(STR, NONE, pscpoptions) \
++	X(STR, NONE, pscpshell) \
++	X(STR, NONE, pscpremotedir) \
++	X(STR, NONE, winscpoptions) \
++	X(STR, NONE, winscprawsettings) \
++	X(STR, NONE, folder) \
++	X(STR, NONE, password) \
++	X(STR, NONE, autocommand) \
++	X(STR, NONE, autocommandout) \
++	X(STR, NONE, sessionname) \
++	X(STR, NONE, antiidle) \
++	X(INT, NONE, logtimerotation) \
++	X(STR, NONE, logtimestamp) \
++	X(FILENAME, NONE, scriptfile) \
++	X(STR, NONE, scriptfilecontent) \
++	X(BOOL, NONE, save_windowpos) \
++	X(INT, NONE, xpos) \
++	X(INT, NONE, ypos) \
++	X(INT, NONE, windowstate) \
++	X(BOOL, NONE, foreground_on_bell) \
++        X(INT, NONE, ctrl_tab_switch) /* switch PuTTY windows with CtrlTab */ \
++	X(STR, NONE, comment) \
++	X(INT, NONE, scp_auto_pwd) \
++        X(BOOL, NONE, no_focus_rep) /* totally disable mouse reporting */ \
++	X(INT, NONE, scrolllines) /* Options for Scroll Lines per Wheel */ \
++	X(BOOL, NONE, ssh_tunnel_print_in_title) /* print dynamic port number in window title */ \
++	X(BOOL, NONE, osc52_warn_before_cliboard_sync) /* Warn before clipboard sync */ \
++/* #endif */ \
++/* #ifdef MOD_PROXY */ \
++	X(STR, NONE, proxyselection) /* Options for proxy selection */ \
++/* #endif */ \
++/* #ifdef MOD_PRINTCLIP */ \
++    X(INT, NONE, printclip) \
++/* #endif */ \
++/* rutty: scripting options */	\
++/* #ifdef MOD_RUTTY*/ \
++   X(FILENAME, NONE, script_filename) \
++   X(INT, NONE, script_mode) \
++   X(INT, NONE, script_line_delay) \
++   X(INT, NONE, script_char_delay) \
++   X(STR, NONE, script_cond_line) \
++   X(INT, NONE, script_cond_use) \
++   X(INT, NONE, script_crlf) \
++   X(INT, NONE, script_enable) \
++   X(INT, NONE, script_except) \
++   X(INT, NONE, script_timeout) \
++   X(STR, NONE, script_waitfor) \
++   X(STR, NONE, script_halton) \
++/* #endif */ \
++/* #if (defined MOD_BACKGROUNDIMAGE) && (!defined FLJ) */\
++    X(INT, NONE, bg_opacity) \
++    X(INT, NONE, bg_slideshow) \
++    X(INT, NONE, bg_type)                   /* 0=solid 1=wallpaper 2=bitmap */ \
++    X(FILENAME, NONE, bg_image_filename) \
++    X(INT, NONE, bg_image_style)            /* 0=tile 1=center 2=stretch 3=(x,y) 4=Blanck background 5=Stretch Plus*/ \
++    X(INT, NONE, bg_image_abs_x) \
++    X(INT, NONE, bg_image_abs_y) \
++    X(INT, NONE, bg_image_abs_fixed)       /* 0=fixed to desktop, 1=fixed to term wnd */ \
++/* #endif */ \
++/* #ifdef MOD_RECONNECT */ \
++    X(INT, NONE, wakeup_reconnect) \
++    X(INT, NONE, failure_reconnect) \
++/* #endif */ \
++/* #ifdef MOD_HYPERLINK */ \
++    /* 						\
++     * HACK: PuttyTray / Nutty  		\
++     * Hyperlink stuff: Underline settings 	\
++     */ 					\
++    X(INT, NONE, url_ctrl_click) \
++    X(INT, NONE, url_underline) \
++    X(INT, NONE, url_defbrowser) \
++    X(INT, NONE, url_defregex) \
++    X(FILENAME, NONE, url_browser) \
++    X(STR, NONE, url_regex) \
++/* #endif */ \
++/* #ifdef MOD_TUTTY */ \
++    X(INT, NONE, window_closable) \
++    X(INT, NONE, window_minimizable) \
++    X(INT, NONE, window_maximizable) \
++    X(INT, NONE, window_has_sysmenu) \
++    X(INT, NONE, bottom_buttons) \
++    X(INT, NONE, bold_colour) \
++    X(INT, NONE, under_colour) \
++    X(INT, NONE, sel_colour) \
++/* #endif */ \
++/* #ifdef MOD_ZMODEM */ \
++    /* Z modem options */ \
++    X(FILENAME, NONE, rzcommand) \
++    X(STR, NONE, rzoptions) \
++    X(FILENAME, NONE, szcommand) \
++    X(STR, NONE, szoptions) \
++    X(STR, NONE, zdownloaddir) \
++/* #endif */ \
++/* #ifdef MOD_PORTKNOCKING */ \
++    /* port knocking options */ \
++    X(STR, NONE, portknockingoptions) \
++/* #endif */ \
++/* #ifdef MOD_DISABLEALTGR */ \
++   /* Disable AltGr button */ \
++   X(INT, NONE, disablealtgr) \
++/* #endif */ \
+     /* end of list */
+ 
+ /* Now define the actual enum of option keywords using that macro. */
+@@ -1799,10 +2087,18 @@
+ typedef enum SmallKeypadKey {
+     SKK_HOME, SKK_END, SKK_INSERT, SKK_DELETE, SKK_PGUP, SKK_PGDN,
+ } SmallKeypadKey;
++
++#ifdef MOD_KEYMAPPING
++int format_arrow_key(char *buf, Terminal *term, int xkey, int modifier, bool alt);
++int format_function_key(char *buf, Terminal *term, int key_number, int modifier, bool alt);
++int format_small_keypad_key(char *buf, Terminal *term, SmallKeypadKey key, int modifier, bool alt);
++#else
+ int format_arrow_key(char *buf, Terminal *term, int xkey, bool ctrl);
+ int format_function_key(char *buf, Terminal *term, int key_number,
+                         bool shift, bool ctrl);
+ int format_small_keypad_key(char *buf, Terminal *term, SmallKeypadKey key);
++#endif
++
+ int format_numeric_keypad_key(char *buf, Terminal *term, char key,
+                               bool shift, bool ctrl);
+ 
+@@ -1919,6 +2215,15 @@
+ 
+ extern const struct BackendVtable raw_backend;
+ 
++#ifdef MOD_ADB
++/*
++ * Exports from adb.c.
++ */
++
++//extern Backend adb_backend;
++extern const struct BackendVtable adb_backend ;
++#endif
++
+ /*
+  * Exports from rlogin.c.
+  */

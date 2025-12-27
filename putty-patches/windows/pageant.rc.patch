@@ -1,0 +1,75 @@
+--- putty.orig/windows/pageant.rc	2025-11-06 21:33:10.000000000 +0300
++++ putty/windows/pageant.rc	2025-11-12 19:17:43.000000000 +0300
+@@ -2,21 +2,35 @@
+  * Windows resources for Pageant.
+  */
+ 
++#include "pageant-rc.h"
++
+ #include "rcstuff.h"
+ 
++#ifdef MOD_INTEGRATED_AGENT
++#define APPNAME_AGENT "Kageant"
++#define APPDESC_AGENT "KiTTY SSH authentication agent"
++#else
+ #define APPNAME "Pageant"
+ #define APPDESC "PuTTY SSH authentication agent"
+-
+-#include "pageant-rc.h"
++#endif
+ 
+ #include "winhelp.rc2"
+ 
++#ifdef MOD_INTEGRATED_AGENT
++900 ICON "pageant.ico"
++901 ICON "pageants.ico"
++#else
+ IDI_MAINICON ICON "pageant.ico"
+ IDI_TRAYICON ICON "pageants.ico"
++#endif
+ 
+ IDD_LOAD_PASSPHRASE DIALOG DISCARDABLE 0, 0, 140, 60
+ STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
++#ifdef MOD_PERSO
++CAPTION "Kageant: Loading Encrypted Key"
++#else
+ CAPTION "Pageant: Loading Encrypted Key"
++#endif
+ FONT 8, "MS Shell Dlg"
+ BEGIN
+     CTEXT "Enter passphrase to load key", IDC_PASSPHRASE_STATIC1, 10, 6, 120, 8
+@@ -48,7 +62,11 @@
+ 
+ IDD_KEYLIST DIALOG DISCARDABLE 0, 0, 450, 236
+ STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
++#ifdef MOD_PERSO
++CAPTION "Kageant Key List"
++#else
+ CAPTION "Pageant Key List"
++#endif
+ FONT 8, "MS Shell Dlg"
+ BEGIN
+     LISTBOX 100, 10, 10, 420, 155,
+@@ -66,7 +84,11 @@
+ /* Accelerators used: cl */
+ IDD_ABOUT DIALOG DISCARDABLE 140, 40, 270, 136
+ STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
++#ifdef MOD_PERSO
++CAPTION "About Kageant"
++#else
+ CAPTION "About Pageant"
++#endif
+ FONT 8, "MS Shell Dlg"
+ BEGIN
+     DEFPUSHBUTTON "&Close", IDOK, 216, 118, 48, 14
+@@ -88,8 +110,10 @@
+         ES_READONLY | ES_MULTILINE | ES_LEFT, WS_EX_STATICEDGE
+ END
+ 
++#ifndef MOD_INTEGRATED_AGENT
+ #include "version.rc2"
+ 
+ #ifndef NO_MANIFESTS
+ 1 RT_MANIFEST "pageant.mft"
+ #endif /* NO_MANIFESTS */
++#endif
